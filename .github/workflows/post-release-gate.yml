@@ -8,6 +8,7 @@ on:
       - ".github/workflows/post-release-gate.yml"
       - "release-evidence/v*.json"
       - "release-evidence/current.json"
+      - "scripts/resolve-release-evidence-state.cjs"
 
 permissions:
   contents: write
@@ -17,7 +18,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  classify:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      state: ${{ steps.evidence.outputs.state }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.16.0
+      - name: Classify current release evidence
+        id: evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          state=$(node scripts/resolve-release-evidence-state.cjs)
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          if [[ "$state" == "unpublished" ]]; then
+            echo "Post-publication checks are not applicable to an unpublished candidate. Ordinary CI remains required."
+          fi
+
   verify:
+    needs: classify
+    if: needs.classify.outputs.state == 'published'
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
