@@ -1,5 +1,7 @@
 # Политика поддержки Nexora 3.4.0
 
+> Текущий кандидат исходников: **3.6.1 — Core Hardening** ([изменения](docs/releases/3.6.1/RELEASE_NOTES.md)). Материалы Connect 3.6.0 ниже описывают предыдущую базу; подписанный выпуск не подтверждён.
+
 > **Stable Core release candidate:** ordinary messaging is writable; legacy Trust/MLS history is read-only. Official stable publication remains blocked by verified `v3.3.4`, Authenticode/Windows acceptance and independent review.
 
 Nexora is an open-source project supported through the public repository on a best-effort basis; this is not a contractual SLA.

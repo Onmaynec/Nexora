@@ -2,7 +2,7 @@
 
 [![Website](https://img.shields.io/badge/website-open-c69cff)](https://onmaynec.github.io/Nexora/)
 [![CI](https://github.com/Onmaynec/Nexora/actions/workflows/ci.yml/badge.svg)](https://github.com/Onmaynec/Nexora/actions/workflows/ci.yml)
-![Current version](https://img.shields.io/badge/current-3.6.0-c69cff)
+![Current version](https://img.shields.io/badge/current-3.6.1-c69cff)
 ![Distribution](https://img.shields.io/badge/distribution-signed%20stable%20blocked-orange)
 ![API](https://img.shields.io/badge/API-v3-70e6b1)
 ![Database](https://img.shields.io/badge/SQLite-schema%2010-70e6b1)
@@ -11,12 +11,13 @@
 
 **Nexora** — мессенджер с собственным Local Server для Windows, браузера/PWA и Android. Сервер отвечает за авторизацию, комнаты, сообщения, вложения, контакты, приватность, сигнализацию звонков и аудит.
 
-> **Nexora 3.6.0 — Connect Stabilization:** кандидат исходного кода, не опубликованный стабильный релиз. Тег `v3.6.0`, подписанные установщики и метаданные автообновления заблокированы до завершения всех проверок в [реестре доказательств](release-evidence/current.json).
+> **Nexora 3.6.1 — Core Hardening:** кандидат исходного кода, не опубликованный стабильный релиз. Тег и подписанные артефакты заблокированы до завершения [приёмки](release-evidence/current.json).
 
 ## Состояние продукта
 
 | Версия | Назначение | Статус |
 |---|---|---|
+| `3.6.1` | Core Hardening: SQLite, атомарность приватности, резервные копии, восстановление | Кандидат исходников; публикация заблокирована |
 | `3.6.0` | Connect Stabilization: контакты, приватность, звонки, исправления безопасности и надёжности | Кандидат исходников; подписанная публикация заблокирована |
 | `3.5.0` | Mobile Continuity: офлайн-состояние, push, PWA/Android и загрузки | Опубликованная неподписанная версия для ручной установки |
 | `3.4.0` | Stable Core: сообщения, история, сессии, резервные копии | Базовая версия исходников |
@@ -96,7 +97,7 @@ gradle -p android :app:assembleDebug --no-daemon
 
 ## Правила выпуска
 
-Стабильный 3.6.0 допускает только подписанную публикацию. Необходимы независимый аудит безопасности, production TURN, установленные Windows 10/11, Android и PWA, матрица звонков между платформами, проверенные подписи Windows/Android, блокмапы и метаданные автообновления, архивы, SPDX SBOM, SHA-256 и проверка повторно скачанных артефактов. Объединение исправлений исходников не подтверждает выпуск.
+Стабильный 3.6.1 допускает только подписанную публикацию. Необходимы независимый аудит безопасности, production TURN, установленные Windows 10/11, Android и PWA, матрица звонков между платформами, проверенные подписи Windows/Android, блокмапы и метаданные автообновления, архивы, SPDX SBOM, SHA-256 и проверка повторно скачанных артефактов. Объединение исправлений исходников не подтверждает выпуск.
 
 ## Документация
 
@@ -105,6 +106,7 @@ gradle -p android :app:assembleDebug --no-daemon
 - [Развёртывание](docs/DEPLOYMENT.md) · [Эксплуатация](docs/OPERATIONS_RUNBOOK.md)
 - [Администратор](ADMIN_GUIDE.md) · [Тестировщик](TESTER_GUIDE.md)
 - [Политика релизов](docs/RELEASE_POLICY.md) · [Чек-лист](docs/RELEASE_CHECKLIST.md)
+- [Заметки 3.6.1](docs/releases/3.6.1/RELEASE_NOTES.md) · [Приёмка 3.6.1](docs/releases/3.6.1/RELEASE_VERIFICATION.md)
 - [Заметки 3.6.0](docs/releases/3.6.0/RELEASE_NOTES.md) · [Приёмка 3.6.0](docs/releases/3.6.0/RELEASE_VERIFICATION.md)
 - [История версий](CHANGELOG.md) · [Архив релизов](docs/releases/README.md)
 

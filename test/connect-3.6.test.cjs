@@ -379,13 +379,13 @@ test("Connect client reports background call failures and Android displays packa
 
 test("legacy Connect response sanitizer rejects missing privacy context and failed filtering", async () => {
   const source = await fs.readFile(path.join(__dirname, "..", "server", "connect.cjs"), "utf8");
-  const wrapper = source.slice(source.indexOf("responseJsonWrapper = function connectPrivacyJson"), source.indexOf("app.response.json = responseJsonWrapper;"));
+  const wrapper = source.slice(source.indexOf("function connectPrivacyJson"), source.indexOf("setLegacyConnectPolicy?.({"));
   assert.match(wrapper, /Missing authenticated privacy context/);
-  assert.match(wrapper, /this\.statusCode >= 200 && this\.statusCode < 300/);
+  assert.doesNotMatch(source, /app\.response\.json\s*=/);
   assert.match(wrapper, /if \(!user\)/);
-  assert.match(wrapper, /this\.status\(404\)/);
-  assert.match(wrapper, /catch \(error\)[\s\S]*this\.status\(500\)[\s\S]*RESPONSE_FILTER_FAILED/);
-  assert.match(wrapper, /this\.headersSent[\s\S]*this\.destroy\(error\)/);
+  assert.match(wrapper, /response\.status\(404\)/);
+  assert.match(wrapper, /catch \(error\)[\s\S]*response\.status\(500\)[\s\S]*RESPONSE_FILTER_FAILED/);
+  assert.match(wrapper, /response\.headersSent[\s\S]*response\.destroy\(error\)/);
   assert.doesNotMatch(wrapper, /body\?\.user\?\.id/);
 });
 
@@ -429,4 +429,42 @@ test("unauthenticated legacy profile search preserves the authentication error",
   const response = await request(instance.app).get("/api/users/search?q=test");
   assert.equal(response.status, 401);
   assert.notEqual(response.body.code, "RESPONSE_FILTER_FAILED");
+});
+
+test("privacy SQL failure rolls back projection and audit with no REST leak", async () => {
+  const account = accounts.get("Alice");
+  const baseline = (await account.agent.get("/api/v3/privacy").expect(200)).body.privacy;
+  const before = instance.store.read((state) => state.users.find((user) => user.id === account.user.id));
+  const auditCount = instance.store.db.prepare("SELECT count(*) AS count FROM connect_audit").get().count;
+  instance.store.db.exec(`CREATE TEMP TRIGGER fail_privacy BEFORE INSERT ON connect_privacy BEGIN SELECT RAISE(ABORT, 'privacy injected failure'); END`);
+  try {
+    await account.agent.patch("/api/v3/privacy").send({ presenceVisibility: "nobody", lastSeenVisibility: "hidden", readReceiptsVisibility: "nobody" }).expect(500);
+    assert.deepEqual((await account.agent.get("/api/v3/privacy").expect(200)).body.privacy, baseline);
+    assert.deepEqual(instance.store.read((state) => state.users.find((user) => user.id === account.user.id)), before);
+    assert.equal(instance.store.db.prepare("SELECT count(*) AS count FROM connect_audit").get().count, auditCount);
+  } finally { instance.store.db.exec("DROP TRIGGER fail_privacy"); }
+});
+
+test("legacy and v3 share search and request budgets and expired requests cannot be accepted", async () => {
+  const sender = accounts.get("Search Cursor Target 0");
+  const recipient = accounts.get("Search Cursor Target 1");
+  for (let i = 0; i < 30; i++) await sender.agent.get(i % 2 ? "/api/users/search?q=xx" : "/api/v3/users/search?q=xx").expect(200);
+  const legacyLimited = await sender.agent.get("/api/users/search?q=xx").expect(429);
+  assert.ok(+legacyLimited.headers["retry-after"] > 0);
+  await sender.agent.get("/api/v3/users/search?q=xx").expect(429);
+  const created = await sender.agent.post("/api/contacts/requests").send({ userId: recipient.user.id }).expect(201);
+  await instance.store.mutate((state) => {
+    const item = state.contactRequests.find((row) => row.id === created.body.requestId);
+    item.createdAt = "2020-01-01T00:00:00.000Z";
+    delete item.expiresAt;
+  });
+  await recipient.agent.post(`/api/contacts/requests/${created.body.requestId}/accept`).send({}).expect(404);
+  await recipient.agent.patch(`/api/v3/contacts/requests/${created.body.requestId}`).set("Idempotency-Key", "expired-test-key").send({ action: "accept" }).expect(409);
+  for (let i = 1; i < 20; i++) {
+    const route = i % 2 ? "/api/contacts/requests" : "/api/v3/contacts/requests";
+    const call = sender.agent.post(route).set("Idempotency-Key", "budget-test-" + i).send({ userId: recipient.user.id });
+    await call.expect(i <= 2 ? (i === 1 ? 201 : 200) : (i % 2 ? 409 : 200));
+  }
+  await sender.agent.post("/api/contacts/requests").send({ userId: recipient.user.id }).expect(429);
+  await sender.agent.post("/api/v3/contacts/requests").set("Idempotency-Key", "budget-test-final").send({ userId: recipient.user.id }).expect(429);
 });

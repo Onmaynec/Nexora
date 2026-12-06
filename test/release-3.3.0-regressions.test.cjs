@@ -63,15 +63,15 @@ test("Pulse Sandbox serves catalog, receipts and room goals without Cloud fallba
   assert.match(sandbox, /WALLET_INSUFFICIENT_FUNDS/);
 });
 
-test("official 3.6.0 release is signed, non-prerelease and updater-complete", () => {
+test("official signed release is signed, non-prerelease and updater-complete", () => {
   const workflow = read(".github/workflows/release.yml");
-  const notes = read("docs/releases/3.6.0/RELEASE_NOTES.md");
+  const notes = read(`docs/releases/${require("../package.json").version}/RELEASE_NOTES.md`);
   const evidence = JSON.parse(read("release-evidence/current.json"));
   const legacySite = read("website/app.js");
   const siteFixes = read("website/site-fixes.js");
   const composedSite = `${legacySite}\n${siteFixes}`;
 
-  assert.match(workflow, /name: Nexora 3\.6\.0 signed stable release/);
+  assert.match(workflow, /name: Nexora signed stable release/);
   assert.match(workflow, /environment: nexora-production-release/);
   assert.match(workflow, /Verify release approval and external evidence/);
   assert.match(workflow, /Build signed Windows Client and Server/);
@@ -91,10 +91,11 @@ test("official 3.6.0 release is signed, non-prerelease and updater-complete", ()
   assert.doesNotMatch(workflow, /UNSIGNED/i);
   assert.match(notes, /signed/i);
   assert.match(notes, /SHA256SUMS\.txt/);
-  assert.equal(evidence.status, "implementation-candidate");
+  assert.ok(["implementation-candidate", "release-approved"].includes(evidence.status));
+  const approved = evidence.status === "release-approved";
   assert.equal(evidence.publicationPolicy.requiresSignedArtifacts, true);
-  assert.equal(evidence.publicationPolicy.updaterMetadataPublished, false);
-  assert.ok(evidence.releaseBlockers.length > 0);
+  assert.equal(evidence.publicationPolicy.updaterMetadataPublished, approved);
+  assert.equal(evidence.releaseBlockers.length === 0, approved);
 
   assert.ok(composedSite.includes("function signatureState"));
   assert.ok(composedSite.includes("unsigned[-_ ]?test|test-build|test\\.exe"));

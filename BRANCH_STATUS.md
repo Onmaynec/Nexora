@@ -5,7 +5,7 @@
 | Параметр | Текущее значение |
 |---|---|
 | Единственный source of truth | `main` |
-| Package version | `3.6.0` (исходники, не опубликованный релиз) |
+| Package version | `3.6.1` (исходники, не опубликованный релиз) |
 | Последняя ранее опубликованная версия | `v3.5.0` Mobile Continuity |
 | Схема Local Server | `10` (Connect, additive migration) |
 | Connect | исходники объединены PR #110 |
@@ -23,7 +23,7 @@
 
 ## Что не подтверждено
 
-- Подписанный релиз `v3.6.0`, Windows/Android/PWA installed acceptance и post-download verification.
+- Подписанный релиз `v3.6.1`, Windows/Android/PWA installed acceptance и post-download verification.
 - Независимый security review и рабочая production TURN-конфигурация.
 - Полный scope Communities, нагрузки/anti-abuse и стабильный `v3.7.0`.
 - Все будущие релизные планы из Roadmap.

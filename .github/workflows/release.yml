@@ -1,14 +1,11 @@
-name: Nexora 3.6.0 signed stable release
+name: Nexora signed stable release
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       release_ref:
-        description: Exact merge commit or existing v3.6.0 tag to publish
+        description: Exact main commit SHA to publish
         required: true
-        default: main
         type: string
 
 permissions:
@@ -16,16 +13,12 @@ permissions:
   statuses: write
 
 concurrency:
-  group: nexora-3-6-0-signed-release-${{ github.repository }}
+  group: nexora-signed-release-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
   release:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' &&
-       github.ref == 'refs/heads/main' &&
-       startsWith(github.event.head_commit.message, 'release: Nexora 3.6.0'))
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 180
     environment: nexora-production-release
@@ -43,7 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_ref || github.sha }}
+          ref: ${{ inputs.release_ref }}
           fetch-depth: 0
 
       - uses: actions/setup-node@v4
@@ -62,25 +55,31 @@ jobs:
 
       - name: Resolve immutable release identity
         id: identity
+        env:
+          RELEASE_REF: ${{ inputs.release_ref }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $version = node -p "require('./package.json').version"
-          if ($version -ne "3.6.0") { throw "This workflow publishes only Nexora 3.6.0; found $version" }
+          if ($version -notmatch "^\d+\.\d+\.\d+$") { throw "Invalid stable SemVer: $version" }
           $tag = "v$version"
           $head = (git rev-parse HEAD).Trim()
+          if ($env:RELEASE_REF -notmatch "^[a-f0-9]{40}$" -or $head -ne $env:RELEASE_REF) { throw "Release requires exact commit SHA" }
+          git fetch origin main
+          git merge-base --is-ancestor $head origin/main
+          if ($LASTEXITCODE -ne 0) { throw "Release commit must belong to main" }
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "official_tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "head_sha=$head" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "PUBLISH_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Refuse overwrite of published v3.6.0
+      - name: Refuse overwrite of published tag
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           gh release view "${{ steps.identity.outputs.official_tag }}" --repo $env:GITHUB_REPOSITORY *> $null
-          if ($LASTEXITCODE -eq 0) { throw "Immutable v3.6.0 GitHub Release already exists" }
+          if ($LASTEXITCODE -eq 0) { throw "Immutable GitHub Release already exists" }
           $global:LASTEXITCODE = 0
 
       - name: Verify release approval and external evidence
@@ -141,7 +140,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           $sha = '${{ steps.identity.outputs.head_sha }}'
           $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
-          gh api --method POST "repos/$env:GITHUB_REPOSITORY/statuses/$sha" -f state=pending -f context="release/3.6.0" -f description="Building and verifying signed Nexora 3.6.0" -f target_url="$url" | Out-Null
+          gh api --method POST "repos/$env:GITHUB_REPOSITORY/statuses/$sha" -f state=pending -f context="release/${{ steps.identity.outputs.version }}" -f description="Building and verifying signed Nexora ${{ steps.identity.outputs.version }}" -f target_url="$url" | Out-Null
 
       - name: Run complete source release gate
         shell: pwsh
@@ -304,7 +303,7 @@ jobs:
           } else {
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git tag -a $env:PUBLISH_TAG -m "Nexora ${{ steps.identity.outputs.version }} Connect — signed stable"
+            git tag -a $env:PUBLISH_TAG -m "Nexora ${{ steps.identity.outputs.version }} — signed stable"
             git push origin "refs/tags/$env:PUBLISH_TAG"
             if ($LASTEXITCODE -ne 0) { throw "Unable to publish annotated tag" }
           }
@@ -316,7 +315,7 @@ jobs:
           $version = '${{ steps.identity.outputs.version }}'
           $assets = @($env:RELEASE_ASSETS -split ';') + @("artifacts/SHA256SUMS.txt")
           $absolute = @($assets | ForEach-Object { (Resolve-Path -LiteralPath $_).Path })
-          & gh release create $env:PUBLISH_TAG @absolute --verify-tag --title "Nexora $version — Connect" --notes-file "docs/releases/$version/RELEASE_NOTES.md" --latest
+          & gh release create $env:PUBLISH_TAG @absolute --verify-tag --title ((Get-Content "docs/releases/$version/RELEASE_NOTES.md" -TotalCount 1) -replace "^#\s+", "") --notes-file "docs/releases/$version/RELEASE_NOTES.md" --latest
           if ($LASTEXITCODE -ne 0) { throw "Unable to publish GitHub Release" }
 
       - name: Re-download and verify immutable release assets
@@ -354,11 +353,11 @@ jobs:
         shell: pwsh
         run: |
           $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/tag/$env:PUBLISH_TAG"
-          gh api --method POST "repos/$env:GITHUB_REPOSITORY/statuses/${{ steps.identity.outputs.head_sha }}" -f state=success -f context="release/3.6.0" -f description="Signed Nexora 3.6.0 published and re-verified" -f target_url="$url" | Out-Null
+          gh api --method POST "repos/$env:GITHUB_REPOSITORY/statuses/${{ steps.identity.outputs.head_sha }}" -f state=success -f context="release/${{ steps.identity.outputs.version }}" -f description="Signed Nexora ${{ steps.identity.outputs.version }} published and re-verified" -f target_url="$url" | Out-Null
 
       - name: Mark release status failed
         if: failure()
         shell: pwsh
         run: |
           $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
-          gh api --method POST "repos/$env:GITHUB_REPOSITORY/statuses/${{ steps.identity.outputs.head_sha }}" -f state=failure -f context="release/3.6.0" -f description="Nexora 3.6.0 release gate failed" -f target_url="$url" | Out-Null
+          gh api --method POST "repos/$env:GITHUB_REPOSITORY/statuses/${{ steps.identity.outputs.head_sha }}" -f state=failure -f context="release/${{ steps.identity.outputs.version }}" -f description="Nexora ${{ steps.identity.outputs.version }} release gate failed" -f target_url="$url" | Out-Null

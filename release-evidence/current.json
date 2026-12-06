@@ -1,7 +1,7 @@
 {
   "schemaVersion": 5,
-  "version": "3.6.0",
-  "tag": "v3.6.0",
+  "version": "3.6.1",
+  "tag": "v3.6.1",
   "status": "implementation-candidate",
   "published": false,
   "signed": false,
@@ -26,7 +26,9 @@
     "complete-installed-windows-10-and-windows-11-call-acceptance",
     "complete-android-pwa-windows-cross-platform-call-matrix",
     "provide-valid-windows-and-android-code-signing-credentials",
-    "complete-release-assets-signature-checksum-and-redownload-smoke-evidence"
+    "complete-release-assets-signature-checksum-and-redownload-smoke-evidence",
+    "verify-managed-backup-and-restore-on-supported-installed-platforms",
+    "complete-production-system-push-acceptance"
   ],
   "guarantees": {
     "ordinaryMessagingWritable": true,
@@ -38,16 +40,16 @@
     "stablePublicationAuthorized": false
   },
   "plannedAssets": [
-    "Nexora-Client-Setup-3.6.0.exe",
-    "Nexora-Client-Setup-3.6.0.exe.blockmap",
+    "Nexora-Client-Setup-3.6.1.exe",
+    "Nexora-Client-Setup-3.6.1.exe.blockmap",
     "latest.yml",
-    "Nexora-Server-Setup-3.6.0.exe",
-    "Nexora-Server-Setup-3.6.0.exe.blockmap",
+    "Nexora-Server-Setup-3.6.1.exe",
+    "Nexora-Server-Setup-3.6.1.exe.blockmap",
     "server.yml",
-    "Nexora-Android-3.6.0.apk",
-    "Nexora-PWA-3.6.0.zip",
-    "Nexora-3.6.0-source.zip",
-    "Nexora-3.6.0.spdx.json",
+    "Nexora-Android-3.6.1.apk",
+    "Nexora-PWA-3.6.1.zip",
+    "Nexora-3.6.1-source.zip",
+    "Nexora-3.6.1.spdx.json",
     "WINDOWS-SIGNATURE-EVIDENCE.json",
     "ANDROID-SIGNATURE-EVIDENCE.txt",
     "RELEASE-EVIDENCE.json",
@@ -61,5 +63,6 @@
       "high": null,
       "critical": null
     }
-  }
+  },
+  "sourceBaseline": "3.6.0"
 }

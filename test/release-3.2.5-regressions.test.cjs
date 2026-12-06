@@ -100,16 +100,16 @@ test("message delivery updates previews without forcing full bootstrap per event
   assert.doesNotMatch(pane, /result\.failed[\s\S]{0,180}onRefresh/);
 });
 
-test("official 3.6.0 publication is signed, evidence-gated and updater-complete", () => {
+test("official signed publication is signed, evidence-gated and updater-complete", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
   const workflow = fs.readFileSync(path.join(root, ".github", "workflows", "release.yml"), "utf8");
   const clientBuilder = fs.readFileSync(path.join(root, "electron-builder.client.yml"), "utf8");
   const serverBuilder = fs.readFileSync(path.join(root, "electron-builder.server.yml"), "utf8");
   const evidence = JSON.parse(fs.readFileSync(path.join(root, "release-evidence", "current.json"), "utf8"));
 
-  assert.equal(pkg.version, "3.6.0");
+  assert.equal(pkg.version, evidence.version);
   assert.match(pkg.scripts["release:windows:signed"], /signing-check/);
-  assert.match(workflow, /Nexora 3\.6\.0 signed stable release/);
+  assert.match(workflow, /Nexora signed stable release/);
   assert.match(workflow, /environment: nexora-production-release/);
   assert.match(workflow, /Verify release approval and external evidence/);
   assert.match(workflow, /release:signing-check/);
@@ -128,10 +128,11 @@ test("official 3.6.0 publication is signed, evidence-gated and updater-complete"
   assert.doesNotMatch(workflow, /UNSIGNED/i);
   assert.match(clientBuilder, /releaseType:\s*draft/);
   assert.match(serverBuilder, /releaseType:\s*draft/);
-  assert.equal(evidence.status, "implementation-candidate");
+  assert.ok(["implementation-candidate", "release-approved"].includes(evidence.status));
+  const approved = evidence.status === "release-approved";
   assert.equal(evidence.publicationPolicy.requiresSignedArtifacts, true);
-  assert.equal(evidence.publicationPolicy.updaterMetadataPublished, false);
-  assert.ok(evidence.releaseBlockers.length > 0);
+  assert.equal(evidence.publicationPolicy.updaterMetadataPublished, approved);
+  assert.equal(evidence.releaseBlockers.length === 0, approved);
 });
 
 test("Server control plane styles disabled controls and scrollbars inside the product theme", () => {

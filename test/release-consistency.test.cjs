@@ -61,6 +61,13 @@ function copyFixture() {
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     fs.copyFileSync(source, destination);
   }
+  // Negative-case fixtures always exercise the candidate contract, even if the
+  // checked-out source has been explicitly approved for signed publication.
+  const evidenceFile = path.join(target, "release-evidence/current.json");
+  const evidence = JSON.parse(fs.readFileSync(evidenceFile, "utf8"));
+  Object.assign(evidence, {status:"implementation-candidate", published:false, signed:false, distribution:"signed-stable-pending-evidence", releaseBlockers:["synthetic test blocker"]});
+  evidence.publicationPolicy.updaterMetadataPublished = false;
+  fs.writeFileSync(evidenceFile, JSON.stringify(evidence));
   return target;
 }
 
@@ -77,8 +84,8 @@ test("release metadata and every current documentation surface use one version",
   const result = checkReleaseConsistency(root);
   assert.equal(result.version, version);
   assert.equal(result.currentDocumentCount, 25);
-  assert.equal(result.releaseStatus, "implementation-candidate");
-  assert.ok(result.releaseBlockerCount > 0);
+  assert.ok(["implementation-candidate", "release-approved"].includes(result.releaseStatus));
+  assert.equal(result.releaseBlockerCount === 0, result.releaseStatus === "release-approved");
 });
 
 test("release consistency gate rejects Android metadata drift", () => {
@@ -93,9 +100,9 @@ test("release consistency gate rejects a stale current Security Policy version",
   withFixture((fixture) => {
     const policy = path.join(fixture, "SECURITY.md");
     const before = fs.readFileSync(policy, "utf8");
-    const marker = `| \`${version}\` | Connect implementation candidate`;
+    const marker = `| \`${version}\` | Core Hardening implementation candidate`;
     assert.ok(before.includes(marker), "current Security Policy marker must exist before mutation");
-    fs.writeFileSync(policy, before.replace(marker, "| `0.0.0` | Connect implementation candidate"));
+    fs.writeFileSync(policy, before.replace(marker, "| `0.0.0` | Core Hardening implementation candidate"));
     assert.throws(() => checkReleaseConsistency(fixture), /SECURITY\.md supported version/);
   });
 });
@@ -147,7 +154,7 @@ test("release consistency gate rejects a passed external acceptance record witho
   });
 });
 
-test("release consistency gate requires signed updater assets for 3.6.0", () => {
+test("release consistency gate requires signed updater assets for current version", () => {
   withFixture((fixture) => {
     const evidencePath = path.join(fixture, "release-evidence/current.json");
     const evidence = JSON.parse(fs.readFileSync(evidencePath, "utf8"));
@@ -162,5 +169,24 @@ test("release consistency gate requires the fail-closed signed publication workf
     const workflow = path.join(fixture, ".github/workflows/release.yml");
     fs.writeFileSync(workflow, fs.readFileSync(workflow, "utf8").replace("environment: nexora-production-release", "environment: unprotected"));
     assert.throws(() => checkReleaseConsistency(fixture), /nexora-production-release/);
+  });
+});
+
+
+test("signed approval requires completed external evidence, unlike a source candidate", () => {
+  withFixture((fixture) => {
+    const file = path.join(fixture, "release-evidence/current.json");
+    const evidence = JSON.parse(fs.readFileSync(file, "utf8"));
+    Object.assign(evidence, {status:"release-approved", published:false, signed:true, distribution:"signed-stable", releaseBlockers:[]});
+    evidence.publicationPolicy.updaterMetadataPublished = true;
+    fs.writeFileSync(file, JSON.stringify(evidence));
+    assert.throws(() => checkReleaseConsistency(fixture), /approval requires completed external evidence/);
+    for (const relativePath of fixtureFiles.filter(f => f.startsWith("release-evidence/") && f !== "release-evidence/current.json")) {
+      const file = path.join(fixture, relativePath);
+      const item = JSON.parse(fs.readFileSync(file, "utf8"));
+      Object.assign(item, { status:"passed", completedAt:"2026-01-01T00:00:00Z", results:["synthetic test fixture only"] });
+      fs.writeFileSync(file, JSON.stringify(item));
+    }
+    assert.equal(checkReleaseConsistency(fixture).releaseStatus, "release-approved");
   });
 });

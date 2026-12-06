@@ -21,7 +21,7 @@ const CALL_SIGNAL_KINDS = new Set(["offer", "answer", "ice", "restart"]);
 const CALL_RING_MS = 45_000;
 const CALL_CONNECT_MS = 35_000;
 const CALL_RETENTION_MS = 120_000;
-const CONTACT_REQUEST_TTL_MS = 30 * 24 * 60 * 60 * 1_000;
+const { SlidingWindowLimiter, CONTACT_REQUEST_TTL_MS, isPendingRequest } = require("./contact-policy.cjs");
 const MAX_SIGNAL_BYTES = 64 * 1024;
 const MAX_SIGNAL_HISTORY = 128;
 
@@ -142,31 +142,6 @@ function safeProfile(state, user, viewerId, options = {}) {
   };
 }
 
-class SlidingWindowLimiter {
-  constructor() {
-    this.entries = new Map();
-  }
-
-  consume(key, limit, windowMs, now = Date.now()) {
-    const values = (this.entries.get(key) || []).filter((timestamp) => timestamp > now - windowMs);
-    if (values.length >= limit) {
-      const retryAfter = Math.max(1, Math.ceil((values[0] + windowMs - now) / 1_000));
-      this.entries.set(key, values);
-      return { ok: false, retryAfter };
-    }
-    values.push(now);
-    this.entries.set(key, values);
-    return { ok: true, retryAfter: 0 };
-  }
-
-  cleanup(now = Date.now()) {
-    for (const [key, values] of this.entries) {
-      const active = values.filter((timestamp) => timestamp > now - 60 * 60 * 1_000);
-      if (active.length) this.entries.set(key, active); else this.entries.delete(key);
-    }
-  }
-}
-
 function validateSignalPayload(payload) {
   const callId = cleanLine(payload?.callId, 160);
   const sequence = Number(payload?.sequence);
@@ -209,6 +184,8 @@ async function mountConnect({
   authRequired,
   onlineUserIds = null,
   setPresencePublisher = null,
+  setLegacyConnectPolicy = null,
+  contactLimiter = new SlidingWindowLimiter(),
   turnSecret = process.env.NEXORA_TURN_SECRET,
   turnUrls = process.env.NEXORA_TURN_URLS,
   turnTtlSeconds = process.env.NEXORA_TURN_TTL_SECONDS,
@@ -226,25 +203,22 @@ async function mountConnect({
   let presenceTimer = null;
   let stopped = false;
   const originalIoEmit = io.emit;
-  const originalResponseJson = app.response.json;
-  let responseJsonWrapper = null;
-
+  // The SQL row is authoritative; user JSON is a transactionally synchronized projection.
   await store.mutate((state) => {
     for (const user of state.users) {
       const row = store.db.prepare("SELECT * FROM connect_privacy WHERE user_id=?").get(user.id);
-      const privacy = row ? {
+      Object.assign(user, row ? {
         presenceVisibility: row.presence_visibility,
         lastSeenVisibility: row.last_seen_visibility,
         readReceiptsVisibility: row.read_receipts_visibility,
-      } : defaultPrivacy(user);
-      Object.assign(user, privacy);
-      if (!row) {
-        store.db.prepare(`INSERT OR IGNORE INTO connect_privacy
-          (user_id,presence_visibility,last_seen_visibility,read_receipts_visibility,updated_at)
-          VALUES(?,?,?,?,?)`).run(user.id, privacy.presenceVisibility, privacy.lastSeenVisibility, privacy.readReceiptsVisibility, nowIso());
-      }
+      } : defaultPrivacy(user));
     }
-  });
+  }, { beforeCommit: (db, state) => {
+    const insert = db.prepare(`INSERT OR IGNORE INTO connect_privacy
+      (user_id,presence_visibility,last_seen_visibility,read_receipts_visibility,updated_at)
+      VALUES(?,?,?,?,?)`);
+    for (const user of state.users) insert.run(user.id, user.presenceVisibility, user.lastSeenVisibility, user.readReceiptsVisibility, nowIso());
+  } });
 
   function visiblePresenceIds(state, viewerId, ids) {
     return new Set([...ids].filter((subjectId) => {
@@ -267,7 +241,7 @@ async function mountConnect({
   function visibleReadCount(state, serialized, viewerId) {
     if (!serialized?.id || serialized.sender?.id !== viewerId) return 0;
     const raw = state.messages.find((item) => item.id === serialized.id);
-    if (!raw) return 0;
+    if (!raw || raw.senderId !== viewerId) return 0;
     return state.reads.filter((read) => {
       if (read.conversationId !== raw.conversationId || read.userId === raw.senderId || Date.parse(read.lastReadAt) < Date.parse(raw.createdAt)) return false;
       const reader = findUser(state, read.userId);
@@ -320,58 +294,41 @@ async function mountConnect({
     };
   }
 
-  responseJsonWrapper = function connectPrivacyJson(body) {
+  function connectPrivacyJson(request, response, kind, body) {
     try {
-      const request = this.req;
-      const viewerId = request?.pulseAuth?.user?.id || request?.nexora?.user?.id || (request?.path === "/api/bootstrap" ? body?.me?.id : null);
-      const privacyRoute = request?.path === "/api/bootstrap" && Boolean(body?.me)
-        || /^\/api\/users\/[^/]+\/profile$/.test(request?.path || "")
-        || request?.path === "/api/users/search"
-        || /^\/api\/conversations\/[^/]+\/messages$/.test(request?.path || "");
-      const successfulResponse = this.statusCode >= 200 && this.statusCode < 300 && body && typeof body === "object";
-      if (privacyRoute && successfulResponse && !viewerId) throw new Error("Missing authenticated privacy context");
-      if (viewerId && successfulResponse) {
-        const state = store.read();
-        if (request.path === "/api/bootstrap" && body.me) body = sanitizeBootstrap(body, viewerId);
-        else if (/^\/api\/users\/[^/]+\/profile$/.test(request.path) && body.user) {
+      const viewerId = request?.nexora?.user?.id;
+      if (!viewerId) throw new Error("Missing authenticated privacy context");
+      const state = store.read();
+      switch (kind) {
+        case "bootstrap": body = sanitizeBootstrap(body, viewerId); break;
+        case "profile": {
           const user = sanitizeUserView(state, body.user, viewerId);
-          if (!user) {
-            this.status(404);
-            body = { code: "RESOURCE_NOT_FOUND", message: "Профиль недоступен.", requestId: safeRequestId(request.connectRequestId || request.nexoraRequestId), details: {} };
-          } else {
-            body = { ...body, user, relationship: { ...body.relationship, blockedMe: undefined, canCall: Boolean(body.relationship?.contact && !isBlockedEither(state, viewerId, user.id)) } };
-          }
-        } else if (request.path === "/api/users/search" && Array.isArray(body.users)) {
-          body = { ...body, users: body.users.map((user) => sanitizeUserView(state, user, viewerId)).filter(Boolean) };
-        } else if (/^\/api\/conversations\/[^/]+\/messages$/.test(request.path) && Array.isArray(body.messages)) {
-          body = { ...body, messages: body.messages.map((message) => sanitizeMessageView(state, message, viewerId)) };
+          if (!user) return response.status(404).json({ code: "RESOURCE_NOT_FOUND", message: "Профиль недоступен.", requestId: safeRequestId(request.nexoraRequestId), details: {} });
+          body = { ...body, user, relationship: { ...body.relationship, blockedMe: undefined, canCall: Boolean(body.relationship?.contact && !isBlockedEither(state, viewerId, user.id)) } };
+          break;
         }
-        const blockMatch = /^\/api\/blocks\/([^/]+)$/.exec(request.path);
-        if (blockMatch && request.method === "POST") {
-          terminateBetween(viewerId, blockMatch[1], "blocked");
-          schedulePresence();
-        } else if (blockMatch || /^\/api\/contacts\//.test(request.path) || /^\/api\/contacts\/requests\//.test(request.path)) {
-          schedulePresence();
-        }
+        case "search": body = { ...body, users: body.users.map((user) => sanitizeUserView(state, user, viewerId)).filter(Boolean) }; break;
+        case "history": body = { ...body, messages: body.messages.map((message) => sanitizeMessageView(state, message, viewerId)) }; break;
+        case "messageSearch": body = { ...body, results: body.results.map((item) => ({ ...item, message: sanitizeMessageView(state, item.message, viewerId) })) }; break;
+        default: throw new Error("Unknown privacy serializer");
       }
-      return originalResponseJson.call(this, body);
+      return response.json(body);
     } catch (error) {
       log("Connect response sanitization failed", "error");
-      if (this.headersSent) {
-        this.destroy(error);
-        return this;
-      }
-      this.status(500);
-      this.setHeader("Cache-Control", "no-store");
-      return originalResponseJson.call(this, {
-        code: "RESPONSE_FILTER_FAILED",
-        message: "Не удалось подготовить безопасный ответ.",
-        requestId: safeRequestId(this.req?.connectRequestId || this.req?.nexoraRequestId),
-        details: {},
+      if (response.headersSent) { response.destroy(error); return response; }
+      return response.status(500).set("Cache-Control", "no-store").json({
+        code: "RESPONSE_FILTER_FAILED", message: "Не удалось подготовить безопасный ответ.",
+        requestId: safeRequestId(request?.nexoraRequestId), details: {},
       });
     }
-  };
-  app.response.json = responseJsonWrapper;
+  }
+  setLegacyConnectPolicy?.({
+    serialize: connectPrivacyJson,
+    changed(viewerId, targetId, blocked = false) {
+      if (blocked) terminateBetween(viewerId, targetId, "blocked");
+      schedulePresence();
+    },
+  });
 
   io.emit = function connectScopedEmit(eventName, ...args) {
     if (eventName === "presence:update") {
@@ -466,7 +423,7 @@ async function mountConnect({
   }
 
   function expireRequest(item, timestamp = Date.now()) {
-    if (item?.status === "pending" && item.expiresAt && Date.parse(item.expiresAt) <= timestamp) {
+    if (item?.status === "pending" && !isPendingRequest(item, timestamp)) {
       item.status = "expired";
       item.resolvedAt = new Date(timestamp).toISOString();
       return true;
@@ -707,7 +664,7 @@ async function mountConnect({
 
   app.get("/api/v3/users/search", authRequired, asyncRoute(async (request, response) => {
     const auth = currentAuth(request);
-    const limitResult = limiter.consume(`search:${auth.user.id}`, 30, 60_000);
+    const limitResult = contactLimiter.consume(`search:${auth.user.id}`, 30, 60_000);
     if (!limitResult.ok) throw connectError("Слишком много поисковых запросов.", "RATE_LIMITED", 429, { retryAfter: limitResult.retryAfter });
     const query = cleanLine(request.query.q, 48).toLowerCase().replace(/^@/, "");
     if (query.length < 2) return response.json({ ok: true, requestId: request.connectRequestId, users: [], nextCursor: null });
@@ -735,8 +692,7 @@ async function mountConnect({
     const page = sorted.slice(start, start + limit);
     const users = page.map((user) => {
       const requestItem = state.contactRequests.find((item) => {
-        expireRequest(item);
-        return item.status === "pending" && [item.fromUserId, item.toUserId].includes(auth.user.id) && [item.fromUserId, item.toUserId].includes(user.id);
+        return isPendingRequest(item) && [item.fromUserId, item.toUserId].includes(auth.user.id) && [item.fromUserId, item.toUserId].includes(user.id);
       });
       return {
         ...safeProfile(state, user, auth.user.id),
@@ -759,7 +715,7 @@ async function mountConnect({
     const user = findUser(state, cleanLine(request.params.id, 160));
     const profile = safeProfile(state, user, auth.user.id);
     if (!profile) throw connectError("Профиль недоступен.", "RESOURCE_NOT_FOUND", 404);
-    const requestItem = state.contactRequests.find((item) => item.status === "pending" && [item.fromUserId, item.toUserId].includes(auth.user.id) && [item.fromUserId, item.toUserId].includes(user.id));
+    const requestItem = state.contactRequests.find((item) => isPendingRequest(item) && [item.fromUserId, item.toUserId].includes(auth.user.id) && [item.fromUserId, item.toUserId].includes(user.id));
     const conversation = state.conversations.find((item) => item.type === "dm" && item.userIds.includes(auth.user.id) && item.userIds.includes(user.id));
     const rooms = state.rooms.filter((room) => state.roomMembers.some((member) => member.roomId === room.id && member.userId === auth.user.id)
       && state.roomMembers.some((member) => member.roomId === room.id && member.userId === user.id));
@@ -804,7 +760,7 @@ async function mountConnect({
     const record = await mutateContactIdempotently({
       userId: auth.user.id, scope, key, requestHash: hash(JSON.stringify({ targetId })), requestId: request.connectRequestId,
       mutate: (state) => {
-        const rate = limiter.consume(`contact-request:${auth.user.id}`, 20, 60 * 60 * 1_000);
+        const rate = contactLimiter.consume(`contact-request:${auth.user.id}`, 20, 60 * 60 * 1_000);
         if (!rate.ok) throw connectError("Лимит заявок превышен.", "RATE_LIMITED", 429, { retryAfter: rate.retryAfter });
         const target = findUser(state, targetId);
         if (!target) throw connectError("Пользователь не найден.", "RESOURCE_NOT_FOUND", 404);
@@ -898,7 +854,7 @@ async function mountConnect({
       const before = state.contacts.length;
       state.contacts = state.contacts.filter((contact) => !([contact.userAId, contact.userBId].includes(auth.user.id) && [contact.userAId, contact.userBId].includes(targetId)));
       for (const item of state.contactRequests) {
-        if (item.status === "pending" && [item.fromUserId, item.toUserId].includes(auth.user.id) && [item.fromUserId, item.toUserId].includes(targetId)) {
+        if (isPendingRequest(item) && [item.fromUserId, item.toUserId].includes(auth.user.id) && [item.fromUserId, item.toUserId].includes(targetId)) {
           item.status = "cancelled";
           item.resolvedAt = nowIso();
         }
@@ -923,7 +879,7 @@ async function mountConnect({
       if (!existing) state.blocks.push({ id: crypto.randomUUID(), blockerId: auth.user.id, blockedId: targetId, createdAt: nowIso() });
       state.contacts = state.contacts.filter((contact) => !([contact.userAId, contact.userBId].includes(auth.user.id) && [contact.userAId, contact.userBId].includes(targetId)));
       for (const item of state.contactRequests) {
-        if (item.status === "pending" && [item.fromUserId, item.toUserId].includes(auth.user.id) && [item.fromUserId, item.toUserId].includes(targetId)) {
+        if (isPendingRequest(item) && [item.fromUserId, item.toUserId].includes(auth.user.id) && [item.fromUserId, item.toUserId].includes(targetId)) {
           item.status = "cancelled";
           item.resolvedAt = nowIso();
         }
@@ -973,14 +929,15 @@ async function mountConnect({
       Object.assign(user, { presenceVisibility, lastSeenVisibility, readReceiptsVisibility });
       appendEvent(state, { type: "privacy.changed", actorId: user.id, userIds: [user.id], payload: { presenceVisibility, lastSeenVisibility, readReceiptsVisibility } });
       return privacyFor(user);
-    });
-    store.db.prepare(`INSERT INTO connect_privacy
-      (user_id,presence_visibility,last_seen_visibility,read_receipts_visibility,updated_at)
-      VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET
-      presence_visibility=excluded.presence_visibility,last_seen_visibility=excluded.last_seen_visibility,
-      read_receipts_visibility=excluded.read_receipts_visibility,updated_at=excluded.updated_at`)
-      .run(auth.user.id, presenceVisibility, lastSeenVisibility, readReceiptsVisibility, nowIso());
-    appendConnectAudit(auth.user.id, "privacy.changed", null, null, { presenceVisibility, lastSeenVisibility, readReceiptsVisibility });
+    }, { beforeCommit: (db) => {
+      db.prepare(`INSERT INTO connect_privacy
+        (user_id,presence_visibility,last_seen_visibility,read_receipts_visibility,updated_at)
+        VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET
+        presence_visibility=excluded.presence_visibility,last_seen_visibility=excluded.last_seen_visibility,
+        read_receipts_visibility=excluded.read_receipts_visibility,updated_at=excluded.updated_at`)
+        .run(auth.user.id, presenceVisibility, lastSeenVisibility, readReceiptsVisibility, nowIso());
+      appendConnectAudit(auth.user.id, "privacy.changed", null, null, { presenceVisibility, lastSeenVisibility, readReceiptsVisibility });
+    } });
     schedulePresence();
     response.json({ ok: true, requestId: request.connectRequestId, privacy });
   }));
@@ -1240,6 +1197,7 @@ async function mountConnect({
     }
     cleanupIdempotency();
     limiter.cleanup(now);
+    contactLimiter.cleanup(now);
   }, 1_000);
   maintenanceTimer.unref?.();
 
@@ -1268,7 +1226,7 @@ async function mountConnect({
       }
       if (typeof setPresencePublisher === "function") setPresencePublisher(null);
       if (io.emit !== originalIoEmit) io.emit = originalIoEmit;
-      if (app.response.json === responseJsonWrapper) app.response.json = originalResponseJson;
+      setLegacyConnectPolicy?.(null);
     },
   };
 }

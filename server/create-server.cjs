@@ -1,4 +1,5 @@
 "use strict";
+const { SlidingWindowLimiter, CONTACT_REQUEST_TTL_MS, isPendingRequest } = require("./contact-policy.cjs");
 
 const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
@@ -184,6 +185,7 @@ async function createNexoraServer(options = {}) {
   const certificatesDir = path.join(dataDir, "certificates");
   const secretsDir = path.join(dataDir, "secrets");
 
+  await require("./restore-journal.cjs").recoverInterruptedRestore(dataDir, databaseFile, uploadsDir);
   await Promise.all([
     fs.mkdir(uploadsDir, { recursive: true }),
     fs.mkdir(incomingDir, { recursive: true }),
@@ -220,6 +222,17 @@ async function createNexoraServer(options = {}) {
   }
 
   const app = express();
+  const contactLimiter = new SlidingWindowLimiter();
+  let legacyConnectPolicy = null;
+  const legacyJson = (request, response, kind, body) => legacyConnectPolicy
+    ? legacyConnectPolicy.serialize(request, response, kind, body) : response.json(body);
+  function allowContactOperation(response, key, limit, windowMs) {
+    const rate = contactLimiter.consume(key, limit, windowMs);
+    if (rate.ok) return true;
+    response.set("Retry-After", String(rate.retryAfter));
+    apiError(response, 429, "Лимит запросов превышен.", "RATE_LIMITED");
+    return false;
+  }
   app.use((request, response, next) => {
     const supplied = String(request.headers["x-request-id"] || "");
     const requestId = /^[A-Za-z0-9_.:-]{8,128}$/.test(supplied) ? supplied : crypto.randomUUID();
@@ -635,6 +648,7 @@ async function createNexoraServer(options = {}) {
     next();
   });
   app.use("/api", (request, response, next) => {
+    if (store.restoring) return apiError(response, 503, "Сервер восстанавливает резервную копию.", "SERVER_RESTORING");
     if (!["GET", "HEAD", "OPTIONS"].includes(request.method) && !originAllowed(request.headers)) {
       return apiError(response, 403, "Origin запроса не разрешён.", "ORIGIN_REJECTED");
     }
@@ -839,7 +853,7 @@ async function createNexoraServer(options = {}) {
       .filter((block) => block.blockerId === viewerId)
       .map((block) => publicUser(findUser(state, block.blockedId)))
       .filter(Boolean);
-    response.json({
+    legacyJson(request, response, "bootstrap", {
       ok: true,
       version: APP_VERSION,
       csrfToken: request.nexora.session.csrfToken,
@@ -1039,7 +1053,7 @@ async function createNexoraServer(options = {}) {
     const user = findUser(state, request.params.id);
     if (!user) return apiError(response, 404, "Пользователь не найден.", "USER_NOT_FOUND");
     const requestItem = state.contactRequests.find(
-      (item) => item.status === "pending" && [item.fromUserId, item.toUserId].includes(viewerId) && [item.fromUserId, item.toUserId].includes(user.id),
+      (item) => isPendingRequest(item) && [item.fromUserId, item.toUserId].includes(viewerId) && [item.fromUserId, item.toUserId].includes(user.id),
     );
     const conversation = state.conversations.find(
       (item) => item.type === "dm" && item.userIds.includes(viewerId) && item.userIds.includes(user.id)
@@ -1050,7 +1064,7 @@ async function createNexoraServer(options = {}) {
       (item) => item.scopeType === "user" && item.scopeId === user.id && item.productCode === "nexora_plus"
         && item.status !== "revoked" && (!item.expiresAt || Date.parse(item.expiresAt) > Date.now()),
     );
-    response.json({
+    legacyJson(request, response, "profile", {
       ok: true,
       user: { ...publicUser(user), plus: Boolean(entitlement) },
       relationship: {
@@ -1251,8 +1265,9 @@ async function createNexoraServer(options = {}) {
   });
 
   app.get("/api/users/search", authRequired, (request, response) => {
+    if (!allowContactOperation(response, `search:${request.nexora.user.id}`, 30, 60_000)) return;
     const query = cleanLine(request.query.q, 48).toLowerCase().replace(/^@/, "");
-    if (query.length < 2) return response.json({ ok: true, users: [] });
+    if (query.length < 2) return legacyJson(request, response, "search", { ok: true, users: [] });
     const viewerId = request.nexora.user.id;
     const state = store.read();
     const users = state.users
@@ -1261,7 +1276,7 @@ async function createNexoraServer(options = {}) {
       .slice(0, 20)
       .map((user) => {
         const requestItem = state.contactRequests.find(
-          (item) => item.status === "pending" && [item.fromUserId, item.toUserId].includes(viewerId) && [item.fromUserId, item.toUserId].includes(user.id),
+          (item) => isPendingRequest(item) && [item.fromUserId, item.toUserId].includes(viewerId) && [item.fromUserId, item.toUserId].includes(user.id),
         );
         return {
           ...publicUser(user),
@@ -1270,26 +1285,28 @@ async function createNexoraServer(options = {}) {
           blockedByMe: state.blocks.some((block) => block.blockerId === viewerId && block.blockedId === user.id),
         };
       });
-    response.json({ ok: true, users });
+    legacyJson(request, response, "search", { ok: true, users });
   });
 
   app.post("/api/contacts/requests", authRequired, async (request, response) => {
     const viewerId = request.nexora.user.id;
-    const targetId = cleanLine(request.body?.userId, 64);
+    const targetId = cleanLine(request.body?.userId, 160);
+    if (!allowContactOperation(response, `contact-request:${viewerId}`, 20, 60 * 60_000)) return;
     try {
       const contactRequest = await store.mutate((state) => {
         if (targetId === viewerId || !findUser(state, targetId)) throw Object.assign(new Error("USER_NOT_FOUND"), { status: 404 });
         if (isBlockedEither(state, viewerId, targetId)) throw Object.assign(new Error("CONTACT_BLOCKED"), { status: 403 });
         if (areContacts(state, viewerId, targetId)) throw Object.assign(new Error("ALREADY_CONTACTS"), { status: 409 });
         const existing = state.contactRequests.find(
-          (item) => item.status === "pending" && [item.fromUserId, item.toUserId].includes(viewerId) && [item.fromUserId, item.toUserId].includes(targetId),
+          (item) => isPendingRequest(item) && [item.fromUserId, item.toUserId].includes(viewerId) && [item.fromUserId, item.toUserId].includes(targetId),
         );
         if (existing) throw Object.assign(new Error("REQUEST_EXISTS"), { status: 409 });
-        const created = { id: crypto.randomUUID(), fromUserId: viewerId, toUserId: targetId, status: "pending", createdAt: nowIso() };
+        const created = { id: crypto.randomUUID(), fromUserId: viewerId, toUserId: targetId, status: "pending", createdAt: nowIso(), expiresAt: new Date(Date.now() + CONTACT_REQUEST_TTL_MS).toISOString() };
         state.contactRequests.push(created);
         return created;
       });
       io.to(userSocketRoom(targetId)).emit("contact:request", { id: contactRequest.id, from: publicUser(request.nexora.user) });
+      legacyConnectPolicy?.changed(viewerId, targetId);
       refreshUsers([viewerId, targetId]);
       response.status(201).json({ ok: true, requestId: contactRequest.id });
     } catch (error) {
@@ -1308,7 +1325,7 @@ async function createNexoraServer(options = {}) {
     let result;
     try {
       result = await store.mutate((state) => {
-        const item = state.contactRequests.find((requestItem) => requestItem.id === request.params.id && requestItem.status === "pending");
+        const item = state.contactRequests.find((requestItem) => requestItem.id === request.params.id && isPendingRequest(requestItem));
         if (!item || item.toUserId !== viewerId) throw Object.assign(new Error("REQUEST_NOT_FOUND"), { status: 404 });
         if (isBlockedEither(state, item.fromUserId, item.toUserId)) throw Object.assign(new Error("CONTACT_BLOCKED"), { status: 403 });
         item.status = "accepted";
@@ -1325,6 +1342,7 @@ async function createNexoraServer(options = {}) {
         return { conversation, userIds: [userAId, userBId] };
       });
       await Promise.all(result.userIds.map((userId) => joinConversationSockets(userId, result.conversation.id)));
+      legacyConnectPolicy?.changed(viewerId, result.userIds.find((id) => id !== viewerId));
       refreshUsers(result.userIds);
       io.to(userSocketRoom(result.userIds.find((id) => id !== viewerId))).emit("contact:accepted", { by: publicUser(request.nexora.user) });
       response.json({ ok: true, conversationId: result.conversation.id });
@@ -1337,13 +1355,15 @@ async function createNexoraServer(options = {}) {
     const viewerId = request.nexora.user.id;
     let otherUserId = null;
     const removed = await store.mutate((state) => {
-      const index = state.contactRequests.findIndex((item) => item.id === request.params.id && item.status === "pending" && item.toUserId === viewerId);
+      const index = state.contactRequests.findIndex((item) => item.id === request.params.id && isPendingRequest(item) && item.toUserId === viewerId);
       if (index < 0) return false;
       otherUserId = state.contactRequests[index].fromUserId;
-      state.contactRequests.splice(index, 1);
+      state.contactRequests[index].status = "rejected";
+      state.contactRequests[index].resolvedAt = nowIso();
       return true;
     });
     if (!removed) return apiError(response, 404, "Заявка не найдена.");
+    legacyConnectPolicy?.changed(viewerId, otherUserId);
     refreshUsers([viewerId, otherUserId]);
     response.json({ ok: true });
   });
@@ -1357,9 +1377,12 @@ async function createNexoraServer(options = {}) {
       if (!state.blocks.some((block) => block.blockerId === viewerId && block.blockedId === targetId)) {
         state.blocks.push({ id: crypto.randomUUID(), blockerId: viewerId, blockedId: targetId, createdAt: nowIso() });
       }
-      state.contactRequests = state.contactRequests.filter(
-        (item) => !([item.fromUserId, item.toUserId].includes(viewerId) && [item.fromUserId, item.toUserId].includes(targetId)),
-      );
+      for (const item of state.contactRequests) {
+        if (isPendingRequest(item) && [item.fromUserId, item.toUserId].includes(viewerId) && [item.fromUserId, item.toUserId].includes(targetId)) {
+          item.status = "cancelled";
+          item.resolvedAt = nowIso();
+        }
+      }
       state.contacts = state.contacts.filter(
         (contact) => !([contact.userAId, contact.userBId].includes(viewerId) && [contact.userAId, contact.userBId].includes(targetId)),
       );
@@ -1368,6 +1391,7 @@ async function createNexoraServer(options = {}) {
       else throw error;
     });
     if (response.headersSent) return;
+    legacyConnectPolicy?.changed(viewerId, targetId, true);
     refreshUsers([viewerId, targetId]);
     response.json({ ok: true });
   });
@@ -1377,6 +1401,7 @@ async function createNexoraServer(options = {}) {
     await store.mutate((state) => {
       state.blocks = state.blocks.filter((block) => !(block.blockerId === viewerId && block.blockedId === request.params.userId));
     });
+    legacyConnectPolicy?.changed(viewerId, request.params.userId);
     refreshUsers([viewerId]);
     response.json({ ok: true });
   });
@@ -1389,12 +1414,16 @@ async function createNexoraServer(options = {}) {
       state.contacts = state.contacts.filter(
         (contact) => !([contact.userAId, contact.userBId].includes(viewerId) && [contact.userAId, contact.userBId].includes(targetId)),
       );
-      state.contactRequests = state.contactRequests.filter(
-        (item) => !([item.fromUserId, item.toUserId].includes(viewerId) && [item.fromUserId, item.toUserId].includes(targetId)),
-      );
+      for (const item of state.contactRequests) {
+        if (isPendingRequest(item) && [item.fromUserId, item.toUserId].includes(viewerId) && [item.fromUserId, item.toUserId].includes(targetId)) {
+          item.status = "cancelled";
+          item.resolvedAt = nowIso();
+        }
+      }
       return state.contacts.length !== before;
     });
     if (!removed) return apiError(response, 404, "Контакт не найден.");
+    legacyConnectPolicy?.changed(viewerId, targetId);
     refreshUsers([viewerId, targetId]);
     response.json({ ok: true });
   });
@@ -1789,17 +1818,18 @@ async function createNexoraServer(options = {}) {
     if (!canAccessConversation(state, conversation, viewerId)) return apiError(response, 403, "Чат недоступен.", "FORBIDDEN");
     const canReview = canModerateConversation(state, conversation, viewerId)
       || (conversation.type === "room" && roomPermission(state, conversation.roomId, viewerId, "room.manage_reports"));
-    const allMessages = state.messages
-      .filter((message) => message.conversationId === conversation.id && (!message.pendingApproval || canReview || message.senderId === viewerId))
-      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const cursorFor = (message) => message ? { createdAt: message.createdAt, id: message.id } : null;
     const aroundId = cleanLine(request.query.around, 64);
     if (aroundId) {
+      const allMessages = state.messages
+        .filter((message) => message.conversationId === conversation.id && (!message.pendingApproval || canReview || message.senderId === viewerId))
+        .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+
       const index = allMessages.findIndex((message) => message.id === aroundId);
       if (index < 0) return apiError(response, 404, "Сообщение не найдено.");
       const start = Math.max(0, index - Math.floor(LIMITS.historyPage / 2));
       const end = Math.min(allMessages.length, start + LIMITS.historyPage);
-      return response.json({
+      return legacyJson(request, response, "history", {
         ok: true,
         messages: allMessages.slice(start, end).map((message) => serializeMessage(state, message, viewerId)),
         hasMore: start > 0,
@@ -1814,18 +1844,14 @@ async function createNexoraServer(options = {}) {
         (beforeId != null && (!request.query.before || typeof beforeId !== "string" || !/^[a-zA-Z0-9_-]{1,160}$/.test(beforeId)))) {
       return apiError(response, 400, "Некорректный курсор истории.", "VALIDATION_FAILED");
     }
-    const candidates = allMessages.filter((message) => {
-      const created = Date.parse(message.createdAt);
-      return created < before || (created === before && beforeId != null && message.id < beforeId);
-    });
-    const messages = candidates.slice(-LIMITS.historyPage).map((message) => serializeMessage(state, message, viewerId));
-    const hasMore = candidates.length > messages.length;
-    response.json({ ok: true, messages, hasMore, nextCursor: hasMore ? cursorFor(candidates.at(-messages.length)) : null, hasMoreAfter: false });
+    const page = store.readHistoryPage(conversation.id, { viewerId, canReview, before, beforeId, limit: LIMITS.historyPage });
+    const messages = page.messages.map((message) => serializeMessage(state, message, viewerId));
+    legacyJson(request, response, "history", { ok: true, messages, hasMore: page.hasMore, nextCursor: page.hasMore ? cursorFor(page.messages[0]) : null, hasMoreAfter: false });
   });
 
   app.get("/api/search/messages", authRequired, (request, response) => {
     const query = cleanText(request.query.q, 120).toLocaleLowerCase("ru");
-    if (query.length < 2) return response.json({ ok: true, results: [] });
+    if (query.length < 2) return legacyJson(request, response, "messageSearch", { ok: true, results: [] });
     const viewerId = request.nexora.user.id;
     const requestedConversationId = cleanLine(request.query.conversationId, 64);
     const requestedUserId = cleanLine(request.query.userId, 64);
@@ -1857,7 +1883,7 @@ async function createNexoraServer(options = {}) {
           conversation: { id: conversationView.id, title: conversationView.title, type: conversationView.type },
         };
       });
-    response.json({ ok: true, results });
+    legacyJson(request, response, "messageSearch", { ok: true, results });
   });
 
   app.patch("/api/conversations/:id/settings", authRequired, async (request, response) => {
@@ -2158,6 +2184,7 @@ async function createNexoraServer(options = {}) {
     // Check every incoming event, including handlers mounted by later modules.
     // Terminating a call is allowed during read-only to release media resources.
     socket.use((packet, proceed) => {
+      if (store.restoring) return proceed(new Error("SERVER_RESTORING"));
       const mutates = !["typing:set", "call:end", "call:decline"].includes(packet[0]);
       const failure = socketAccessError(store.read(), user.id, session.id, mutates);
       if (!failure) return proceed();
@@ -2674,6 +2701,8 @@ async function createNexoraServer(options = {}) {
     server,
     io,
     store,
+    contactLimiter,
+    setLegacyConnectPolicy: (policy) => { legacyConnectPolicy = policy; },
     events,
     operational,
     maintenance,

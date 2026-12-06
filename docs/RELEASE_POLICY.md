@@ -1,5 +1,7 @@
 # Политика выпусков Nexora 3.6.0
 
+> Текущий кандидат исходников: **3.6.1 — Core Hardening** ([изменения](releases/3.6.1/RELEASE_NOTES.md)). Материалы Connect 3.6.0 ниже описывают предыдущую базу; подписанный выпуск не подтверждён.
+
 ## 1. Semantic Versioning
 
 Nexora uses Semantic Versioning:
@@ -217,7 +219,7 @@ Before merge:
 - release evidence remains truthful;
 - external approval required by repository policy is complete.
 
-The merge commit should start with `release: Nexora 3.6.0` only after the release is genuinely approved. That message enables the signed publication workflow on `main`.
+The merge commit should start with `manual workflow_dispatch with exact main commit SHA` only after the release is genuinely approved. That message enables the signed publication workflow on `main`.
 
 ## 12. Signed publication workflow
 

@@ -1,5 +1,7 @@
 "use strict";
 
+const { isPendingRequest } = require("./contact-policy.cjs");
+
 const path = require("node:path");
 const { publicUser } = require("./security.cjs");
 
@@ -441,7 +443,7 @@ function contactState(state, viewerId, onlineUserIds = new Set()) {
     .sort((a, b) => a.displayName.localeCompare(b.displayName, "ru"));
 
   const requests = state.contactRequests
-    .filter((request) => request.status === "pending" && (request.fromUserId === viewerId || request.toUserId === viewerId))
+    .filter((request) => isPendingRequest(request) && (request.fromUserId === viewerId || request.toUserId === viewerId))
     .map((request) => ({
       id: request.id,
       direction: request.toUserId === viewerId ? "incoming" : "outgoing",

@@ -109,7 +109,7 @@ function checkReleaseConsistency(root = path.resolve(__dirname, "..")) {
     ["README.md", new RegExp(`current-${escapedVersion}`), `does not expose current version ${version}`],
     ["PROJECT_INDEX.md", new RegExp("Repository version \\| `" + escapedVersion + "`"), `does not match ${version}`],
     ["docs/README.md", new RegExp("Current repository version \\| `" + escapedVersion + "`"), `does not match ${version}`],
-    ["SECURITY.md", new RegExp("\\| `" + escapedVersion + "` \\| Connect implementation candidate"), `supported version does not match ${version}`],
+    ["SECURITY.md", new RegExp("\\| `" + escapedVersion + "` \\| Core Hardening implementation candidate"), `supported version does not match ${version}`],
     ["website/index.html", new RegExp(`>${escapedVersion}<`), `static version does not match ${version}`],
     ["website/app.js", new RegExp(`FALLBACK_VERSION\\s*=\\s*"${escapedVersion}"`), `fallback version does not match ${version}`],
     ["website/site-fixes.js", new RegExp(`FALLBACK_VERSION\\s*=\\s*"${escapedVersion}"`), `correction fallback version does not match ${version}`],
@@ -123,20 +123,21 @@ function checkReleaseConsistency(root = path.resolve(__dirname, "..")) {
 
   const evidence = parseJson(root, "release-evidence/current.json");
   if (evidence.version !== version || evidence.tag !== `v${version}`) fail("current release evidence identity mismatch");
-  if (evidence.status !== "implementation-candidate" || evidence.published !== false || evidence.signed !== false) {
-    fail("current evidence must describe an unpublished, unsigned implementation candidate");
+  const candidate = evidence.status === "implementation-candidate";
+  const approved = evidence.status === "release-approved";
+  if ((!candidate && !approved) || evidence.published !== false || evidence.signed !== approved) {
+    fail("current evidence must describe an unpublished candidate or signed release approval");
   }
-  if (evidence.distribution !== "signed-stable-pending-evidence") fail("Connect distribution identity mismatch");
-  if (evidence.baseline !== "3.5.0") fail("Connect source baseline must be 3.5.0");
-  if (!Array.isArray(evidence.releaseBlockers) || evidence.releaseBlockers.length === 0) {
-    fail("implementation candidate must retain explicit release blockers");
+  if (evidence.distribution !== (approved ? "signed-stable" : "signed-stable-pending-evidence")) fail("distribution identity mismatch");
+  if (!Array.isArray(evidence.releaseBlockers) || (candidate ? evidence.releaseBlockers.length === 0 : evidence.releaseBlockers.length !== 0)) {
+    fail("inconsistent release blockers");
   }
   const policy = evidence.publicationPolicy || {};
   if (
     policy.prerelease !== false
     || policy.latest !== true
     || policy.requiresSignedArtifacts !== true
-    || policy.updaterMetadataPublished !== false
+    || policy.updaterMetadataPublished !== approved
     || policy.sha256Required !== true
     || policy.sbomRequired !== true
     || policy.crossPlatformCallAcceptanceRequired !== true
@@ -173,6 +174,7 @@ function checkReleaseConsistency(root = path.resolve(__dirname, "..")) {
     if (item.version !== version) fail(`${relativePath} version mismatch`);
     if (!["pending", "passed", "blocked"].includes(item.status)) fail(`${relativePath} has invalid status`);
     if (item.status === "passed" && !item.completedAt) fail(`${relativePath} passed without completedAt`);
+    if (approved && (item.status !== "passed" || !Array.isArray(item.results) || !item.results.length)) fail(`${relativePath} approval requires completed external evidence`);
   }
 
   const releaseDirectory = `docs/releases/${version}`;
@@ -210,7 +212,7 @@ function checkReleaseConsistency(root = path.resolve(__dirname, "..")) {
 
   const releaseWorkflow = read(root, ".github/workflows/release.yml");
   for (const marker of [
-    "name: Nexora 3.6.0 signed stable release",
+    "name: Nexora signed stable release",
     "environment: nexora-production-release",
     "Verify release approval and external evidence",
     "release:signing-check",
@@ -223,7 +225,7 @@ function checkReleaseConsistency(root = path.resolve(__dirname, "..")) {
     if (!releaseWorkflow.includes(marker)) fail(`.github/workflows/release.yml missing ${JSON.stringify(marker)}`);
   }
   if (/UNSIGNED/i.test(releaseWorkflow) || !releaseWorkflow.includes("requiresSignedArtifacts")) {
-    fail(".github/workflows/release.yml must remain signed-only and evidence-gated for 3.6.0");
+    fail(".github/workflows/release.yml must remain signed-only and evidence-gated for every version");
   }
   for (const temporary of [
     ".github/workflows/stable-core-migration.yml",
