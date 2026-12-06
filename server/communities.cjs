@@ -3,6 +3,11 @@
 const crypto = require("node:crypto");
 const { mountCommunityChannelMessages } = require("./community-channel-messages.cjs");
 const { mountCommunityHub } = require("./community-hub.cjs");
+const { VERSION, getVersion } = require("./community-schema.cjs");
+const { parsePage } = require("./community-pages.cjs");
+const { createCommunityRealtime } = require("./community-realtime.cjs");
+const { beforeJoin, beforeReport } = require("./community-limits.cjs");
+const ARCHIVE_DAYS = 30;
 
 const PERMISSIONS = new Set([
   "channel.create", "channel.order", "channel.view_private", "channel.announce", "events.manage",
@@ -80,7 +85,7 @@ function community(db, communityId) {
 function access(db, communityId, userId) {
   const result = community(db, communityId);
   const m = member(db, communityId, userId);
-  if (!m) fail("RESOURCE_NOT_FOUND", 404);
+  if (!m || db.prepare("SELECT 1 FROM community_bans WHERE community_id=? AND user_id=?").get(communityId,userId)) fail("RESOURCE_NOT_FOUND", 404);
   return { community: result, role: m.role };
 }
 function permissions(db, communityId, userId, role) {
@@ -107,9 +112,14 @@ function audit(db, id, actorId, action, targetId = null) {
 }
 function visibleChannels(db, id, userId, role) {
   const seePrivate = permissions(db, id, userId, role).has("channel.view_private");
-  return db.prepare("SELECT id,category_id AS categoryId,name,kind,is_private AS isPrivate,position FROM community_channels WHERE community_id=? ORDER BY position,id")
+  return db.prepare("SELECT id,category_id AS categoryId,name,kind,is_private AS isPrivate,position FROM community_channels WHERE community_id=? AND archived_at IS NULL ORDER BY position,id")
     .all(id).filter((item) => seePrivate || !item.isPrivate)
     .map((item) => ({ ...item, isPrivate: Boolean(item.isPrivate) }));
+}
+function visibleCategory(db,id,categoryId,userId,role) {
+  if(!db.prepare("SELECT 1 FROM community_categories WHERE id=? AND community_id=?").get(categoryId,id))return false;
+  return permissions(db,id,userId,role).has("channel.view_private") ||
+    Boolean(db.prepare("SELECT 1 FROM community_channels WHERE community_id=? AND category_id=? AND is_private=0 AND archived_at IS NULL LIMIT 1").get(id,categoryId));
 }
 function view(db, id, userId) {
   const scope = access(db, id, userId);
@@ -135,8 +145,9 @@ function errorResponse(response, error) {
 }
 function mountCommunities({ app, store, io, authRequired, log = () => {} }) {
   if (!app || !store?.db || !authRequired) throw new Error("Communities requires app, store and authentication");
-  const db = store.db;
-  installTables(db);
+  // Routes resolve the current SQLite handle after an operator restore.
+  const db = {prepare: (...args)=>store.db.prepare(...args), exec: (...args)=>store.db.exec(...args)};
+  const realtime = createCommunityRealtime({io,store,db,access,permissions,validId});
   app.use("/api/v3/communities", (_request, response, next) => {
     response.setHeader("Cache-Control", "private, no-store");
     next();
@@ -158,7 +169,12 @@ function mountCommunities({ app, store, io, authRequired, log = () => {} }) {
         return errorResponse(response, new CommunityError("RATE_LIMITED", 429));
       }
       try {
+        if(store.restoring || !store.db || getVersion(store.db)!==VERSION) fail("COMMUNITIES_MIGRATION_REQUIRED",503);
         const result = await handler(request, userId);
+        if(mutates && result?.status<400 && (request.params.communityId || result.body.communityId)) {
+          const messageRoute=request.path.includes("/messages");
+          realtime.changed(request.params.communityId || result.body.communityId,messageRoute?request.params.channelId:null);
+        }
         if (result) response.status(result.status || 200).json(result.body);
         else response.status(204).end();
       } catch (error) {
@@ -236,13 +252,14 @@ function mountCommunities({ app, store, io, authRequired, log = () => {} }) {
     if (request.body?.isPrivate != null && typeof request.body.isPrivate !== "boolean") fail("VALIDATION_FAILED");
     const categoryId = request.body?.categoryId == null ? null : validId(request.body.categoryId);
     const result = withTransaction(db, () => {
-      requirePermission(db, id, userId, "channel.create");
-      if (categoryId && !db.prepare("SELECT 1 FROM community_categories WHERE id=? AND community_id=?").get(categoryId, id)) fail("RESOURCE_NOT_FOUND", 404);
+      const scope = requirePermission(db, id, userId, "channel.create");
+      if(request.body?.isPrivate && !permissions(db,id,userId,scope.role).has("channel.view_private")) fail("FORBIDDEN",403);
+      if (categoryId && !visibleCategory(db,id,categoryId,userId,scope.role)) fail("RESOURCE_NOT_FOUND", 404);
       if (db.prepare("SELECT COUNT(*) AS n FROM community_channels WHERE community_id=?").get(id).n >= 500) fail("RESOURCE_LIMIT", 409);
       const channelId = crypto.randomUUID();
-      const position = db.prepare("SELECT COALESCE(MAX(position),-1)+1 AS p FROM community_channels WHERE community_id=?").get(id).p;
+      const position = db.prepare("SELECT COALESCE(MAX(position),-1)+1 AS p FROM community_channels WHERE community_id=? AND archived_at IS NULL").get(id).p;
       const isPrivate = request.body?.isPrivate ? 1 : 0;
-      db.prepare("INSERT INTO community_channels VALUES (?,?,?,?,?,?,?)").run(channelId, id, categoryId, label, kind, isPrivate, position);
+      db.prepare("INSERT INTO community_channels (id,community_id,category_id,name,kind,is_private,position) VALUES (?,?,?,?,?,?,?)").run(channelId, id, categoryId, label, kind, isPrivate, position);
       db.prepare("UPDATE communities SET revision=revision+1 WHERE id=?").run(id);
       audit(db, id, userId, "channel.created", channelId);
       return { id: channelId, categoryId, name: label, kind, isPrivate: Boolean(isPrivate), position };
@@ -262,7 +279,7 @@ function mountCommunities({ app, store, io, authRequired, log = () => {} }) {
       const all = db.prepare("SELECT id FROM community_categories WHERE community_id=? ORDER BY position,id").all(id).map((row) => row.id);
       const seePrivate = permissions(db,id,userId,scope.role).has("channel.view_private");
       const visible = seePrivate ? all : all.filter((categoryId) => Boolean(db.prepare(
-        "SELECT 1 FROM community_channels WHERE community_id=? AND category_id=? AND is_private=0 LIMIT 1"
+        "SELECT 1 FROM community_channels WHERE community_id=? AND category_id=? AND is_private=0 AND archived_at IS NULL LIMIT 1"
       ).get(id,categoryId)));
       if (visible.length !== order.length || visible.some((categoryId) => !order.includes(categoryId))) fail("VALIDATION_FAILED");
       const allowed = new Set(visible);
@@ -281,7 +298,8 @@ function mountCommunities({ app, store, io, authRequired, log = () => {} }) {
     const id = validId(request.params.communityId), categoryId = validId(request.params.categoryId);
     const label = name(request.body?.name);
     withTransaction(db, () => {
-      requirePermission(db,id,userId,"channel.create");
+      const scope=requirePermission(db,id,userId,"channel.create");
+      if(!visibleCategory(db,id,categoryId,userId,scope.role))fail("RESOURCE_NOT_FOUND",404);
       const result = db.prepare("UPDATE community_categories SET name=? WHERE id=? AND community_id=?").run(label,categoryId,id);
       if (result.changes !== 1) fail("RESOURCE_NOT_FOUND",404);
       db.prepare("UPDATE communities SET revision=revision+1 WHERE id=?").run(id);
@@ -293,7 +311,8 @@ function mountCommunities({ app, store, io, authRequired, log = () => {} }) {
   app.delete("/api/v3/communities/:communityId/categories/:categoryId", ...guarded((request, userId) => {
     const id = validId(request.params.communityId), categoryId = validId(request.params.categoryId);
     withTransaction(db, () => {
-      requirePermission(db,id,userId,"channel.create");
+      const scope=requirePermission(db,id,userId,"channel.create");
+      if(!visibleCategory(db,id,categoryId,userId,scope.role))fail("RESOURCE_NOT_FOUND",404);
       if (db.prepare("SELECT 1 FROM community_channels WHERE community_id=? AND category_id=? LIMIT 1").get(id,categoryId)) fail("CATEGORY_NOT_EMPTY",409);
       const result = db.prepare("DELETE FROM community_categories WHERE id=? AND community_id=?").run(categoryId,id);
       if (result.changes !== 1) fail("RESOURCE_NOT_FOUND",404);
@@ -311,7 +330,7 @@ function mountCommunities({ app, store, io, authRequired, log = () => {} }) {
     const next = withTransaction(db, () => {
       const scope = requirePermission(db, id, userId, "channel.order");
       if (scope.community.revision !== revision) fail("STATE_CONFLICT", 409);
-      const all = db.prepare("SELECT id,is_private AS isPrivate FROM community_channels WHERE community_id=? ORDER BY position,id").all(id);
+      const all = db.prepare("SELECT id,is_private AS isPrivate FROM community_channels WHERE community_id=? AND archived_at IS NULL ORDER BY position,id").all(id);
       const seePrivate = permissions(db,id,userId,scope.role).has("channel.view_private");
       const visible = all.filter((row) => seePrivate || !row.isPrivate).map((row) => row.id);
       if (visible.length !== order.length || visible.some((channelId) => !order.includes(channelId))) fail("VALIDATION_FAILED");
@@ -339,9 +358,10 @@ function mountCommunities({ app, store, io, authRequired, log = () => {} }) {
     const categoryId = body.categoryId === undefined ? undefined : body.categoryId == null ? null : validId(body.categoryId);
     withTransaction(db, () => {
       const scope = requirePermission(db,id,userId,"channel.create");
-      const existing = db.prepare("SELECT * FROM community_channels WHERE id=? AND community_id=?").get(channelId,id);
+      const existing = db.prepare("SELECT * FROM community_channels WHERE id=? AND community_id=? AND archived_at IS NULL").get(channelId,id);
+      if (body.isPrivate===true && !permissions(db,id,userId,scope.role).has("channel.view_private")) fail("FORBIDDEN",403);
       if (!existing || (existing.is_private && !permissions(db,id,userId,scope.role).has("channel.view_private"))) fail("RESOURCE_NOT_FOUND",404);
-      if (categoryId && !db.prepare("SELECT 1 FROM community_categories WHERE id=? AND community_id=?").get(categoryId,id)) fail("RESOURCE_NOT_FOUND",404);
+      if (categoryId && !visibleCategory(db,id,categoryId,userId,scope.role)) fail("RESOURCE_NOT_FOUND",404);
       db.prepare("UPDATE community_channels SET name=?,kind=?,is_private=?,category_id=? WHERE id=? AND community_id=?").run(
         label ?? existing.name,kind ?? existing.kind,body.isPrivate === undefined ? existing.is_private : Number(body.isPrivate),
         categoryId === undefined ? existing.category_id : categoryId,channelId,id);
@@ -351,24 +371,64 @@ function mountCommunities({ app, store, io, authRequired, log = () => {} }) {
     return ok({});
   }, true));
 
-  app.delete("/api/v3/communities/:communityId/channels/:channelId", ...guarded((request, userId) => {
-    const id = validId(request.params.communityId), channelId = validId(request.params.channelId);
-    withTransaction(db, () => {
-      const scope = requirePermission(db,id,userId,"channel.create");
-      const existing = db.prepare("SELECT is_private FROM community_channels WHERE id=? AND community_id=?").get(channelId,id);
-      if (!existing || (existing.is_private && !permissions(db,id,userId,scope.role).has("channel.view_private"))) fail("RESOURCE_NOT_FOUND",404);
-      db.prepare("DELETE FROM community_channel_messages WHERE community_id=? AND channel_id=?").run(id,channelId);
-      db.prepare("DELETE FROM community_channels WHERE id=? AND community_id=?").run(channelId,id);
+  function archiveScope(id,channelId,userId,archived) {
+    const scope=requirePermission(db,id,userId,"channel.create");
+    const channel=db.prepare("SELECT * FROM community_channels WHERE id=? AND community_id=? AND archived_at IS "+(archived?"NOT NULL":"NULL")).get(channelId,id);
+    if(!channel||(channel.is_private&&!permissions(db,id,userId,scope.role).has("channel.view_private")))fail("RESOURCE_NOT_FOUND",404);
+    return {scope,channel};
+  }
+  app.delete("/api/v3/communities/:communityId/channels/:channelId", ...guarded((request,userId)=>{
+    const id=validId(request.params.communityId),channelId=validId(request.params.channelId);
+    const restoreUntil=new Date(Date.now()+ARCHIVE_DAYS*86400000).toISOString();
+    withTransaction(db,()=>{
+      archiveScope(id,channelId,userId,false);
+      db.prepare("UPDATE community_channels SET archived_at=?,restore_until=? WHERE id=? AND community_id=?").run(now(),restoreUntil,channelId,id);
       db.prepare("UPDATE communities SET revision=revision+1 WHERE id=?").run(id);
-      audit(db,id,userId,"channel.deleted",channelId);
+      audit(db,id,userId,"channel.archived",channelId);
+    });
+    return ok({restoreUntil});
+  },true));
+  app.get("/api/v3/communities/:communityId/archives",...guarded((request,userId)=>{
+    const id=validId(request.params.communityId);
+    const scope=requirePermission(db,id,userId,"channel.create");
+    const seePrivate=permissions(db,id,userId,scope.role).has("channel.view_private");
+    const channels=db.prepare("SELECT id,name,kind,is_private AS isPrivate,archived_at AS createdAt,restore_until AS restoreUntil FROM community_channels WHERE community_id=? AND archived_at IS NOT NULL AND (?=1 OR is_private=0) ORDER BY archived_at DESC,id DESC").all(id,Number(seePrivate));
+    return ok({channels:channels.map(c=>({...c,isPrivate:Boolean(c.isPrivate)}))});
+  }));
+  app.post("/api/v3/communities/:communityId/archives/:channelId/restore",...guarded((request,userId)=>{
+    const id=validId(request.params.communityId),channelId=validId(request.params.channelId);
+    withTransaction(db,()=>{
+      const {channel}=archiveScope(id,channelId,userId,true);
+      if(!Number.isFinite(Date.parse(channel.restore_until))||Date.parse(channel.restore_until)<=Date.now())fail("RECOVERY_EXPIRED",409);
+      if(db.prepare("SELECT COUNT(*) n FROM community_channels WHERE community_id=? AND archived_at IS NULL").get(id).n>=500)fail("RESOURCE_LIMIT",409);
+      const position=db.prepare("SELECT COALESCE(MAX(position),-1)+1 p FROM community_channels WHERE community_id=? AND archived_at IS NULL").get(id).p;
+      db.prepare("UPDATE community_channels SET archived_at=NULL,restore_until=NULL,position=? WHERE id=? AND community_id=?").run(position,channelId,id);
+      db.prepare("UPDATE communities SET revision=revision+1 WHERE id=?").run(id);
+      audit(db,id,userId,"channel.restored",channelId);
     });
     return ok({});
-  }, true));
+  },true));
+  // Permanent purge is explicit, owner-only, and never during the recovery window.
+  app.delete("/api/v3/communities/:communityId/archives/:channelId",...guarded((request,userId)=>{
+    const id=validId(request.params.communityId),channelId=validId(request.params.channelId);
+    if(request.body?.confirm!==channelId)fail("VALIDATION_FAILED");
+    withTransaction(db,()=>{
+      const {scope,channel}=archiveScope(id,channelId,userId,true);
+      if(scope.role!=="owner")fail("FORBIDDEN",403);
+      if(!Number.isFinite(Date.parse(channel.restore_until))||Date.parse(channel.restore_until)>Date.now())fail("RECOVERY_ACTIVE",409);
+      db.prepare("DELETE FROM community_channel_messages WHERE community_id=? AND channel_id=?").run(id,channelId);
+      db.prepare("DELETE FROM community_channel_changes WHERE channel_id=?").run(channelId);
+      db.prepare("DELETE FROM community_channel_sync WHERE channel_id=?").run(channelId);
+      db.prepare("DELETE FROM community_channels WHERE community_id=? AND id=?").run(id,channelId);
+      audit(db,id,userId,"channel.purged",channelId);
+    });
+    return ok({});
+  },true));
 
   app.get("/api/v3/communities/:communityId/channels/:channelId", ...guarded((request, userId) => {
     const id = validId(request.params.communityId);
     const scope = access(db, id, userId);
-    const c = db.prepare("SELECT id,category_id AS categoryId,name,kind,is_private AS isPrivate,position FROM community_channels WHERE id=? AND community_id=?").get(validId(request.params.channelId), id);
+    const c = db.prepare("SELECT id,category_id AS categoryId,name,kind,is_private AS isPrivate,position FROM community_channels WHERE id=? AND community_id=? AND archived_at IS NULL").get(validId(request.params.channelId), id);
     if (!c || (c.isPrivate && !permissions(db, id, userId, scope.role).has("channel.view_private"))) fail("RESOURCE_NOT_FOUND", 404);
     return ok({ channel: { ...c, isPrivate: Boolean(c.isPrivate) } });
   }));
@@ -487,6 +547,7 @@ function mountCommunities({ app, store, io, authRequired, log = () => {} }) {
       if (member(db, invite.community_id, userId)) return { id: invite.community_id, alreadyMember: true };
       if (invite.uses >= invite.max_uses) fail("INVITE_EXHAUSTED", 409);
       if (db.prepare("SELECT COUNT(*) AS n FROM community_members WHERE community_id=?").get(invite.community_id).n >= 10000) fail("RESOURCE_LIMIT", 409);
+      beforeJoin(db,invite.community_id,fail);
       db.prepare("INSERT INTO community_members VALUES (?,?,?,?)").run(invite.community_id, userId, "member", now());
       db.prepare("UPDATE community_invites SET uses=uses+1 WHERE id=?").run(invite.id);
       audit(db, invite.community_id, userId, "member.joined");
@@ -535,10 +596,19 @@ function mountCommunities({ app, store, io, authRequired, log = () => {} }) {
     return ok({});
   }, true));
 
-  app.get("/api/v3/communities/:communityId/audit", ...guarded((request, userId) => {
-    const id = validId(request.params.communityId);
-    requirePermission(db,id,userId,"reports.manage");
-    return ok({ entries: db.prepare("SELECT actor_id AS actorId,action,target_id AS targetId,created_at AS createdAt FROM community_audit WHERE community_id=? ORDER BY created_at DESC,id DESC LIMIT 100").all(id) });
+  app.get("/api/v3/communities/:communityId/audit", ...guarded((request,userId)=>{
+    const id=validId(request.params.communityId);
+    const scope=requirePermission(db,id,userId,"reports.manage");
+    const seePrivate=permissions(db,id,userId,scope.role).has("channel.view_private");
+    const page=parsePage(request.query,id+":audit","all",fail,validId);
+    const privacy=seePrivate?"":` AND (
+      (action NOT LIKE 'channel.%' AND action NOT LIKE 'category.%' AND action NOT LIKE 'message.%')
+      OR (action LIKE 'channel.%' AND EXISTS (SELECT 1 FROM community_channels c WHERE c.id=community_audit.target_id AND c.community_id=community_audit.community_id AND c.is_private=0))
+      OR (action LIKE 'category.%' AND EXISTS (SELECT 1 FROM community_channels c WHERE c.category_id=community_audit.target_id AND c.community_id=community_audit.community_id AND c.is_private=0 AND c.archived_at IS NULL))
+      OR (action LIKE 'message.%' AND EXISTS (SELECT 1 FROM community_channel_messages m JOIN community_channels c ON c.id=m.channel_id WHERE m.id=community_audit.target_id AND m.community_id=community_audit.community_id AND c.community_id=m.community_id AND c.is_private=0)))`;
+    const rows=db.prepare(`SELECT id,actor_id AS actorId,action,target_id AS targetId,created_at AS createdAt FROM community_audit WHERE community_id=?${privacy}${page.clause} ORDER BY created_at DESC,id DESC LIMIT ?`).all(id,...page.args);
+    const result=page.finish(rows);
+    return ok({entries:result.page,nextCursor:result.nextCursor});
   }));
 
   app.post("/api/v3/communities/:communityId/transfer", ...guarded((request, userId) => {
@@ -578,6 +648,8 @@ function mountCommunities({ app, store, io, authRequired, log = () => {} }) {
     const reportId = withTransaction(db, () => {
       access(db, id, userId);
       if (!member(db, id, target) || target === userId) fail("VALIDATION_FAILED");
+      if(db.prepare("SELECT 1 FROM community_reports WHERE community_id=? AND reporter_id=? AND target_id=? AND state='open'").get(id,userId,target))fail("STATE_CONFLICT",409);
+      beforeReport(db,id,userId,fail);
       const next = crypto.randomUUID();
       db.prepare("INSERT INTO community_reports VALUES (?,?,?,?,?,?,?,?)").run(next,id,userId,target,reason,"open",now(),null);
       audit(db,id,userId,"report.created");
@@ -586,11 +658,17 @@ function mountCommunities({ app, store, io, authRequired, log = () => {} }) {
     return ok({ reportId }, 201);
   }, true));
 
-  app.get("/api/v3/communities/:communityId/reports", ...guarded((request, userId) => {
-    const id = validId(request.params.communityId);
+  app.get("/api/v3/communities/:communityId/reports",...guarded((request,userId)=>{
+    const id=validId(request.params.communityId);
     requirePermission(db,id,userId,"reports.manage");
-    const reports = db.prepare("SELECT id,reporter_id AS reporterId,target_id AS targetId,reason,state,created_at AS createdAt FROM community_reports WHERE community_id=? ORDER BY created_at DESC LIMIT 100").all(id);
-    return ok({ reports });
+    const state=request.query.state??"open";
+    if(!["open","resolved","rejected","all"].includes(state))fail("VALIDATION_FAILED");
+    const page=parsePage(request.query,id+":reports",state,fail,validId);
+    const filter=state==="all"?"":" AND state=?";
+    const args=state==="all"?[id]:[id,state];
+    const rows=db.prepare(`SELECT id,reporter_id AS reporterId,target_id AS targetId,reason,state,created_at AS createdAt FROM community_reports WHERE community_id=?${filter}${page.clause} ORDER BY created_at DESC,id DESC LIMIT ?`).all(...args,...page.args);
+    const result=page.finish(rows);
+    return ok({reports:result.page,nextCursor:result.nextCursor});
   }));
 
   app.patch("/api/v3/communities/:communityId/reports/:reportId", ...guarded((request, userId) => {
@@ -613,8 +691,8 @@ function mountCommunities({ app, store, io, authRequired, log = () => {} }) {
     app, db, guarded, ok, fail, validId, access, permissions, withTransaction, audit,
   });
   return {
-    status: () => ({ enabled: true, experimental: true, schema: "isolated-communities-tables", published: false, channelMessages: true, ...hubRoutes.status() }),
-    close: () => { limits.clear(); messageRoutes.close(); },
+    status: () => ({ enabled: true, experimental: true, schema: "communities-v1", schemaVersion: VERSION, realtime: true, archival: true, published: false, channelMessages: true, ...hubRoutes.status() }),
+    close: () => { limits.clear(); realtime.close(); messageRoutes.close(); },
   };
 }
 

@@ -1,6 +1,6 @@
 # Nexora 3.4.0 Security Verification Summary
 
-> Текущий кандидат исходников: **3.6.2 — Scalability & Core Reliability** ([изменения](docs/releases/3.6.2/RELEASE_NOTES.md)). Материалы Connect 3.6.0 и Core Hardening 3.6.1 описывают предыдущие базы; подписанный выпуск не подтверждён.
+> Текущий кандидат исходников: **3.7.0 — Communities** ([изменения](docs/releases/3.7.0/RELEASE_NOTES.md)). Communities выключен по умолчанию; 3.6.x — предыдущие базы; подписанный выпуск не подтверждён.
 
 **Дата документа:** 24 июля 2026  
 **Текущая версия:** `3.4.0`  

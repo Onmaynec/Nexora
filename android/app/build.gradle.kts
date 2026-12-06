@@ -28,8 +28,8 @@ android {
         applicationId = "com.nexora.mobile"
         minSdk = 26
         targetSdk = 36
-        versionCode = 30602
-        versionName = "3.6.2"
+        versionCode = 30700
+        versionName = "3.7.0"
     }
 
     signingConfigs {

@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.7.0] — Unreleased — Communities (implementation candidate, opt-in)
+
+- Модерация: полный курсорный доступ к жалобам и журналу, фильтр статуса и проверка видимости приватных целей (#123, #124).
+- Архивирование каналов с восстановлением 30 дней; явное удаление владельцем после истечения срока. Отдельные квоты активных сообщений и tombstones (#140).
+- Версионированная транзакционная подсхема Communities 1, обязательная зашифрованная резервная копия до миграции, откат при ошибке; основная схема SQLite остаётся 10.
+- Защита от спама и рейдов: лимиты новых вступлений, заявок и жалоб; тест 10 000 участников и конкурентного использования приглашения (#142).
+- Исправлено восстановление резервной копии core schema 10 через вложенные миграции (#157).
+- Scoped Socket.IO invalidation без содержимого сообщений, повторная авторизация адресатов, журнал изменений и сброс устаревшей истории (#143).
+- Предыдущие экспериментальные возможности сохранены: категории, роли, приглашения, каналы, объявления, каталог, правила, заявки и мероприятия.
+- Communities выключен по умолчанию; подписанный выпуск и полная installed/large-community acceptance не подтверждены.
+
 ## [3.6.2] — Unreleased — Scalability & Core Reliability
 
 - Атомарная точечная запись текстового сообщения, события и уведомлений без клонирования истории.
@@ -18,31 +29,6 @@
 - Автоматическое шифрование резервных копий, ротация ключей, потоковое чтение/запись.
 - Журнал восстановления базы и вложений с откатом при прерывании.
 - Публикация остаётся заблокированной до подписанной приёмки.
-
-## [Unreleased] — Nexora 3.7.0 Communities (experimental source)
-
-### Community Hub Content Pack
-
-- Добавлен закрытый по умолчанию каталог сообществ на одном Local Server: поиск, список доступных публичных сообществ и модераторские заявки на вступление.
-- Появились редактируемые правила сообщества с номером редакции и обязательным серверным подтверждением перед отправкой сообщений.
-- Добавлен календарь событий: создание и отмена мероприятий, участие «Буду / Интересно / Не пойду», подсчёты RSVP и постраничная история.
-- В пользовательских ролях появилась возможность делегировать `events.manage`. Вступление по заявке проверяется транзакционно с учётом блокировок и ограничения на 10 000 участников.
-- Исправлена перестановка видимых каналов и категорий ролью `channel.order` без доступа к скрытым каналам (#125). Невидимые элементы сохраняют свои позиции.
-- Созданы задачи #123 и #124 по пагинации очереди жалоб и аудита. Проверки новых маршрутов и доступа добавлены в `test/communities-hub.test.cjs`.
-- Эта итерация является экспериментальным обновлением исходников, не подписанным и не опубликованным релизом `v3.7.0`.
-
-### Added
-
-- Text conversations in community channels: SQLite history, cursor pagination, deduplicated retries, soft delete and moderation.
-- Private-channel access checks on every message operation; announcement publishing through the new `channel.announce` permission for owners, moderators and eligible custom roles.
-- In-app channel selection, message composer, older-history loading, scoped polling and responsive message layout.
-- Integration regression suite for membership, private-channel revocation, announcements, idempotency, ban enforcement and cursor stability.
-
-### Security and compatibility
-
-- No unrestricted Socket.IO broadcast of community messages; authenticated polling remains in place until recipient-scoped realtime delivery is implemented.
-- Experimental tables do not change existing rooms or production schema 10. Deleted channels have their message history removed.
-- This is **not** a published 3.7.0 release. Connect 3.6.0 must complete external acceptance and publication first; Communities #78 remains open.
 
 ## [3.6.0] — Unreleased — Connect Stabilization (кандидат, не опубликован)
 

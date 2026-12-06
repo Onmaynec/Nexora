@@ -1,13 +1,14 @@
 "use strict";
 
 const crypto = require("node:crypto");
+const {beforeJoin,beforeRequest}=require("./community-limits.cjs");
 
 const MAX_RULES_LENGTH = 3000;
 const MAX_EVENTS = 200;
 const MAX_JOIN_REQUESTS = 1000;
 const ISO = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$/;
 
-function mountCommunityHub({ app, db, guarded, ok, fail, validId, access, permissions, withTransaction, audit, io }) {
+function installHubTables(db) {
   db.exec([
     "CREATE TABLE IF NOT EXISTS community_hub_settings (community_id TEXT PRIMARY KEY, rules_text TEXT NOT NULL DEFAULT '', rules_version INTEGER NOT NULL DEFAULT 0, discoverable INTEGER NOT NULL DEFAULT 0 CHECK(discoverable IN (0,1)), updated_at TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS community_rule_acceptance (community_id TEXT NOT NULL, user_id TEXT NOT NULL, version INTEGER NOT NULL, accepted_at TEXT NOT NULL, PRIMARY KEY(community_id,user_id))",
@@ -17,7 +18,9 @@ function mountCommunityHub({ app, db, guarded, ok, fail, validId, access, permis
     "CREATE INDEX IF NOT EXISTS community_events_timeline ON community_events(community_id,starts_at,id)",
     "CREATE TABLE IF NOT EXISTS community_event_rsvps (event_id TEXT NOT NULL, user_id TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('going','interested','declined')), updated_at TEXT NOT NULL, PRIMARY KEY(event_id,user_id))",
   ].join(";\n") + ";");
+}
 
+function mountCommunityHub({ app, db, guarded, ok, fail, validId, access, permissions, withTransaction, audit, io }) {
   function now() { return new Date().toISOString(); }
   function text(value, max) {
     if (typeof value !== "string" || !value.trim() || value.trim().length > max) fail("VALIDATION_FAILED");
@@ -165,6 +168,7 @@ function mountCommunityHub({ app, db, guarded, ok, fail, validId, access, permis
       if (old && Date.now() - Date.parse(old.createdAt) < 24 * 3600_000) fail("RATE_LIMITED", 429);
       if (db.prepare("SELECT COUNT(*) AS n FROM community_join_requests WHERE community_id=? AND state='open'").get(id).n >= MAX_JOIN_REQUESTS)
         fail("RESOURCE_LIMIT", 409);
+      beforeRequest(db,id,fail);
       db.prepare("INSERT INTO community_join_requests (community_id,user_id,state,created_at) VALUES (?,?,'open',?) "
         + "ON CONFLICT(community_id,user_id) DO UPDATE SET state='open',created_at=excluded.created_at,reviewed_by=NULL,reviewed_at=NULL")
         .run(id, userId, now());
@@ -202,6 +206,7 @@ function mountCommunityHub({ app, db, guarded, ok, fail, validId, access, permis
         if (isMember(id, targetId)) fail("STATE_CONFLICT", 409);
         const members = db.prepare("SELECT COUNT(*) AS n FROM community_members WHERE community_id=?").get(id).n;
         if (members >= 10000) fail("RESOURCE_LIMIT", 409);
+        beforeJoin(db,id,fail);
         db.prepare("INSERT INTO community_members VALUES (?,?,?,?)").run(id, targetId, "member", now());
       }
       db.prepare("UPDATE community_join_requests SET state=?,reviewed_by=?,reviewed_at=? WHERE community_id=? AND user_id=?")
@@ -299,4 +304,4 @@ function mountCommunityHub({ app, db, guarded, ok, fail, validId, access, permis
   return { status: () => ({ discovery: true, rules: true, joinRequests: true, events: true }) };
 }
 
-module.exports = { mountCommunityHub };
+module.exports = { installHubTables, mountCommunityHub };

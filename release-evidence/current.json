@@ -1,7 +1,7 @@
 {
   "schemaVersion": 5,
-  "version": "3.6.2",
-  "tag": "v3.6.2",
+  "version": "3.7.0",
+  "tag": "v3.7.0",
   "status": "implementation-candidate",
   "published": false,
   "signed": false,
@@ -28,7 +28,9 @@
     "provide-valid-windows-and-android-code-signing-credentials",
     "complete-release-assets-signature-checksum-and-redownload-smoke-evidence",
     "verify-managed-backup-and-restore-on-supported-installed-platforms",
-    "complete-production-system-push-acceptance"
+    "complete-production-system-push-acceptance",
+    "complete-prior-connect-signed-release-and-post-download-evidence",
+    "complete-communities-installed-permission-accessibility-and-large-community-acceptance"
   ],
   "guarantees": {
     "ordinaryMessagingWritable": true,
@@ -37,19 +39,20 @@
     "callMediaStoredByServer": false,
     "turnCredentialsStaticInClient": false,
     "blockTerminatesSignaling": true,
-    "stablePublicationAuthorized": false
+    "stablePublicationAuthorized": false,
+    "communitiesDefaultEnabled": false
   },
   "plannedAssets": [
-    "Nexora-Client-Setup-3.6.2.exe",
-    "Nexora-Client-Setup-3.6.2.exe.blockmap",
+    "Nexora-Client-Setup-3.7.0.exe",
+    "Nexora-Client-Setup-3.7.0.exe.blockmap",
     "latest.yml",
-    "Nexora-Server-Setup-3.6.2.exe",
-    "Nexora-Server-Setup-3.6.2.exe.blockmap",
+    "Nexora-Server-Setup-3.7.0.exe",
+    "Nexora-Server-Setup-3.7.0.exe.blockmap",
     "server.yml",
-    "Nexora-Android-3.6.2.apk",
-    "Nexora-PWA-3.6.2.zip",
-    "Nexora-3.6.2-source.zip",
-    "Nexora-3.6.2.spdx.json",
+    "Nexora-Android-3.7.0.apk",
+    "Nexora-PWA-3.7.0.zip",
+    "Nexora-3.7.0-source.zip",
+    "Nexora-3.7.0.spdx.json",
     "WINDOWS-SIGNATURE-EVIDENCE.json",
     "ANDROID-SIGNATURE-EVIDENCE.txt",
     "RELEASE-EVIDENCE.json",
@@ -64,5 +67,5 @@
       "critical": null
     }
   },
-  "sourceBaseline": "3.6.1"
+  "sourceBaseline": "3.6.2"
 }

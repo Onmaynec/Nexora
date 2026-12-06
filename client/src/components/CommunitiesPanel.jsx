@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, post, patch, remove } from "../api";
 import CommunityMessages from "./CommunityMessages";
+import CommunityModeration from "./CommunityModeration";
+import CommunityArchives from "./CommunityArchives";
+import { getSocket } from "../socket";
 import { CommunityDiscovery, CommunityHubExtras } from "./CommunityHubExtras";
 import { ChevronLeft, Hash, LockKeyhole, Plus, ShieldCheck, Ticket, UsersRound } from "lucide-react";
 
@@ -14,16 +17,22 @@ export default function CommunitiesPanel({ onBack, showToast }) {
   const [communities, setCommunities] = useState([]);
   const [nextCursor, setNextCursor] = useState(null);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [currentId, setCurrentId] = useState(null);
+  const [currentId, updateCurrentId] = useState(null);
+  const currentRef=useRef(null), loadGeneration=useRef(0);
+  const setCurrentId=useCallback(id=>{
+    currentRef.current=id;loadGeneration.current++;
+    updateCurrentId(id);setCommunity(null);setSelectedChannelId(null);setMembers([]);setMemberNextCursor(null);
+    setRoles([]);setInvites([]);setNewCode("");
+  },[]);
+  const socket=getSocket();
+  const [policyEpoch,setPolicyEpoch]=useState(0);
   const [selectedChannelId, setSelectedChannelId] = useState(null);
   const [community, setCommunity] = useState(null);
   const [members, setMembers] = useState([]);
   const [memberNextCursor, setMemberNextCursor] = useState(null);
   const [loadingMoreMembers, setLoadingMoreMembers] = useState(false);
   const [roles, setRoles] = useState([]);
-  const [reports, setReports] = useState([]);
   const [invites, setInvites] = useState([]);
-  const [auditEntries, setAuditEntries] = useState([]);
   const [newCode, setNewCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -37,24 +46,26 @@ export default function CommunitiesPanel({ onBack, showToast }) {
 
   const load = useCallback(async (id) => {
     if (!id) { setCommunity(null); setMembers([]); setMemberNextCursor(null); return; }
+    if(currentRef.current!==id)return;
+    const gen=++loadGeneration.current;
+    try{
     const result = await api(ROOT + "/" + encodeURIComponent(id));
     const item = result.community;
     const prefix = ROOT + "/" + encodeURIComponent(id);
     const jobs = [
       perms(item, "members.moderate") ? api(prefix + "/members?limit=50") : Promise.resolve({ members: [], nextCursor: null }),
       perms(item, "roles.manage") ? api(prefix + "/roles") : Promise.resolve({ roles: [] }),
-      perms(item, "reports.manage") ? api(prefix + "/reports") : Promise.resolve({ reports: [] }),
       perms(item, "invites.create") ? api(prefix + "/invites") : Promise.resolve({ invites: [] }),
-      perms(item, "reports.manage") ? api(prefix + "/audit") : Promise.resolve({ entries: [] }),
     ];
-    const [memberResult, roleResult, reportResult, inviteResult, auditResult] = await Promise.all(jobs);
+    const [memberResult, roleResult, inviteResult] = await Promise.all(jobs);
+    if(currentRef.current!==id||gen!==loadGeneration.current)return;
     setCommunity(item);
+    setSelectedChannelId(old=>item.channels.some(c=>c.id===old)?old:null);
     setMembers(memberResult.members || []);
     setMemberNextCursor(memberResult.nextCursor || null);
     setRoles(roleResult.roles || []);
-    setReports(reportResult.reports || []);
     setInvites(inviteResult.invites || []);
-    setAuditEntries(auditResult.entries || []);
+    }catch(error){if(currentRef.current===id&&gen===loadGeneration.current)throw error;}
   }, []);
 
   useEffect(() => {
@@ -80,12 +91,41 @@ export default function CommunitiesPanel({ onBack, showToast }) {
     let active = true;
     setError("");
     load(currentId).catch((failure) => {
-      if (active) { setError(errorText(failure)); setCommunity(null); }
+      if (active && currentRef.current===currentId) { setError(errorText(failure)); setCommunity(null); }
     });
     return () => { active = false; };
   }, [currentId, load]);
 
-  useEffect(() => { setSelectedChannelId(null); }, [currentId]);
+  // Only one subscribed community/channel per socket. Policy events invalidate
+  // both permissions and the visible metadata, never carry private content.
+  useEffect(()=>{
+    if(!currentId)return;
+    const scope={communityId:currentId,channelId:selectedChannelId};
+    let active=true;
+    const refresh=()=>{
+      if(!active)return;
+      load(currentId).catch(failure=>{
+        if(active&&currentRef.current===currentId){setCommunity(null);setError(errorText(failure));}
+      });
+    };
+    const subscribe=()=>{
+      if(!socket.connected)return;
+      socket.timeout(7000).emit("communities:subscribe",scope,(error,result)=>{
+        if(active&&!error&&!result?.ok){if(result?.code!=="RATE_LIMITED")setSelectedChannelId(null);refresh();}
+      });
+    };
+    const event=payload=>{
+      if(!active||payload.communityId!==currentId||payload.channelId!==selectedChannelId||payload.type==="messages")return;
+      setPolicyEpoch(n=>n+1);
+      if(payload.type==="revoked"){loadGeneration.current++;setCommunity(null);setSelectedChannelId(null);}
+      refresh();
+    };
+    const reconnect=()=>{subscribe();refresh();};
+    socket.on("communities:change",event);socket.on("connect",reconnect);subscribe();
+    // Offline/disconnected fallback rechecks policy, including channels now private.
+    const poll=window.setInterval(()=>{if(!document.hidden)refresh();},20000);
+    return()=>{active=false;window.clearInterval(poll);socket.off("communities:change",event);socket.off("connect",reconnect);if(socket.connected)socket.emit("communities:unsubscribe",scope);};
+  },[socket,currentId,selectedChannelId,load]);
 
   async function perform(action, successText, options = {}) {
     if (busy) return null;
@@ -118,7 +158,7 @@ export default function CommunitiesPanel({ onBack, showToast }) {
     try {
       const prefix = ROOT + "/" + encodeURIComponent(requestedCommunityId);
       const result = await api(prefix + "/members?limit=50&cursor=" + encodeURIComponent(memberNextCursor));
-      if (requestedCommunityId !== currentId) return;
+      if (requestedCommunityId !== currentRef.current) return;
       setMembers((current) => {
         const seen = new Set(current.map((item) => item.userId));
         return [...current, ...(result.members || []).filter((item) => !seen.has(item.userId))];
@@ -167,20 +207,22 @@ export default function CommunitiesPanel({ onBack, showToast }) {
 
   async function createCategory(event) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement=event.currentTarget;
+    const form = new FormData(formElement);
     const result = await perform(() => post(ROOT + "/" + currentId + "/categories", { name: form.get("name") }), "Категория создана");
-    if (result) event.currentTarget.reset();
+    if (result) formElement.reset();
   }
 
   async function createChannel(event) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement=event.currentTarget;
+    const form = new FormData(formElement);
     const result = await perform(() => post(ROOT + "/" + currentId + "/channels", {
       name: form.get("name"), kind: form.get("kind"),
       isPrivate: form.get("isPrivate") === "on",
       categoryId: form.get("categoryId") || null,
     }), "Канал создан");
-    if (result) event.currentTarget.reset();
+    if (result) formElement.reset();
   }
 
   async function createInvite(event) {
@@ -194,12 +236,13 @@ export default function CommunitiesPanel({ onBack, showToast }) {
 
   async function createRole(event) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement=event.currentTarget;
+    const form = new FormData(formElement);
     const results = await perform(() => post(ROOT + "/" + currentId + "/roles", {
       name: form.get("name"),
       permissions: [form.get("viewPrivate") && "channel.view_private", form.get("canAnnounce") && "channel.announce", form.get("canManageEvents") && "events.manage"].filter(Boolean),
     }), "Роль создана");
-    if (results) event.currentTarget.reset();
+    if (results) formElement.reset();
   }
 
   async function assignRole(event) {
@@ -223,13 +266,14 @@ export default function CommunitiesPanel({ onBack, showToast }) {
 
   async function moderate(event) {
     event.preventDefault();
-    const fields = new FormData(event.currentTarget);
+    const formElement=event.currentTarget;
+    const fields = new FormData(formElement);
     const target = String(fields.get("userId") || "");
     if (!target || !window.confirm("Заблокировать выбранного участника?")) return;
     const result = await perform(() => post(ROOT + "/" + currentId + "/bans/" + encodeURIComponent(target), {
       reason: fields.get("reason"),
     }), "Участник заблокирован");
-    if (result) event.currentTarget.reset();
+    if (result) formElement.reset();
   }
 
   async function transfer(event) {
@@ -246,8 +290,9 @@ export default function CommunitiesPanel({ onBack, showToast }) {
     if (result) { setCurrentId(null); setCommunity(null); }
   }
 
-  async function reportAction(reportId, state) {
-    await perform(() => patch(ROOT + "/" + currentId + "/reports/" + reportId, { state }), "Жалоба обработана");
+  async function archiveChannel(channel) {
+    if(!window.confirm("Переместить канал в архив? Его можно восстановить в течение 30 дней."))return;
+    await perform(()=>remove(ROOT+"/"+currentId+"/channels/"+channel.id),"Канал в архиве");
   }
 
   return (
@@ -309,6 +354,7 @@ export default function CommunitiesPanel({ onBack, showToast }) {
                   {channel.isPrivate ? <LockKeyhole size={17} /> : <Hash size={17} />}
                   <span><button type="button" className="communities-channel-open" aria-pressed={selectedChannelId === channel.id} onClick={() => setSelectedChannelId(channel.id)}><strong>{channel.name}</strong><small>{channel.kind === "announcement" ? "Объявления" : "Текстовый"} · {community.categories.find((cat) => cat.id === channel.categoryId)?.name || "Без категории"}</small></button></span>
                   {channel.isPrivate && <span>Закрытый</span>}
+                  {perms(community,"channel.create")&&<button type="button" disabled={busy} onClick={()=>archiveChannel(channel)} aria-label={"Архивировать "+channel.name}>Архив</button>}
                   {perms(community, "channel.order") && <div className="communities-order">
                     <button type="button" disabled={busy || index === 0} aria-label={"Поднять " + channel.name} onClick={() => reorder(index, -1)}>↑</button>
                     <button type="button" disabled={busy || index === community.channels.length - 1} aria-label={"Опустить " + channel.name} onClick={() => reorder(index, 1)}>↓</button>
@@ -316,6 +362,7 @@ export default function CommunitiesPanel({ onBack, showToast }) {
                 </div>
               ))}
               {!community.channels.length && <p>Доступных каналов пока нет.</p>}
+              {perms(community,"channel.create")&&<CommunityArchives key={community.id+":"+policyEpoch} community={community} showToast={showToast} onRefresh={()=>load(community.id)}/>}
             </div>
             {selectedChannelId && community.channels.some((channel) => channel.id === selectedChannelId) && <CommunityMessages
               key={community.id + ":" + selectedChannelId} community={community}
@@ -372,17 +419,7 @@ export default function CommunitiesPanel({ onBack, showToast }) {
               </form>}
             </section>}
             {community.viewerRole !== "owner" && <button type="button" disabled={busy} className="communities-leave" onClick={leave}>Покинуть сообщество</button>}
-            {perms(community, "reports.manage") && <section className="communities-manage">
-              <h3>Жалобы</h3>
-              {reports.filter((item) => item.state === "open").map((item) => <div className="communities-report" key={item.id}>
-                <div><strong>{item.reason}</strong><small>На участника: {item.targetId}</small></div>
-                <button type="button" disabled={busy} onClick={() => reportAction(item.id, "resolved")}>Закрыть</button>
-                <button type="button" disabled={busy} onClick={() => reportAction(item.id, "rejected")}>Отклонить</button>
-              </div>)}
-              {!reports.some((item) => item.state === "open") && <p>Новых жалоб нет.</p>}
-              <h3>Журнал действий</h3>
-              {auditEntries.slice(0, 20).map((item, index) => <p className="communities-audit" key={item.createdAt + index}>{item.action} · {new Date(item.createdAt).toLocaleString("ru-RU")}</p>)}
-            </section>}
+            {perms(community,"reports.manage")&&<CommunityModeration key={community.id+":"+community.permissions.join(",")+":"+policyEpoch} communityId={community.id} showToast={showToast}/>}
           </>}
         </div>
       </div>
