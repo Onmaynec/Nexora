@@ -25,7 +25,7 @@
 - Experimental tables do not change existing rooms or production schema 10. Deleted channels have their message history removed.
 - This is **not** a published 3.7.0 release. Connect 3.6.0 must complete external acceptance and publication first; Communities #78 remains open.
 
-## [3.6.0] — Connect Stabilization (кандидат, не опубликован)
+## [3.6.0] — Unreleased — Connect Stabilization (кандидат, не опубликован)
 
 ### Стабилизация после аудита
 
@@ -36,7 +36,7 @@
 - #131: составной курсор истории (время, ID) без пропусков на границе страницы.
 - #128, #130: обновлены зависимости; security gate проверяет production и полное дерево, включая Electron.
 - #139: кэш PWA синхронизируется с версией.
-- #138: актуализированы описание кандидата и архив релизов.
+- #138: актуализированы описание кандидата, архив релизов и резервный каталог сайта; неопубликованная версия не выдаётся за скачиваемый релиз.
 - #145 и #77 остаются открыты до внешней приёмки и подтверждённой подписанной публикации.
 
 Подробнее: [Connect Stabilization](docs/releases/3.6.0/STABILIZATION.md).

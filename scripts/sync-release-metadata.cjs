@@ -46,8 +46,7 @@ update("website/site-fixes.js", (source) => source
   .replace(/const FALLBACK_VERSION = "[^"]+";/, `const FALLBACK_VERSION = "${version}";`));
 
 update("website/index.html", (source) => source
-  .replace(/(<[^>]+data-current-version[^>]*>)[^<]*(<\/[^>]+>)/g, `$1${version}$2`)
-  .replace(/(<option value="fallback">)[^<]*(<\/option>)/g, `$1${version}$2`));
+  .replace(/(<[^>]+data-current-version[^>]*>)[^<]*(<\/[^>]+>)/g, `$1${version}$2`));
 
 update("test/server.test.cjs", (source) => source
   .replace(

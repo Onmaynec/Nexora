@@ -14,7 +14,12 @@ const read = (file) => readFileSync(path.join(website, file), "utf8");
 
 function changelogVersions() {
   const changelog = readFileSync(path.join(root, "CHANGELOG.md"), "utf8");
-  return [...changelog.matchAll(/^## \[(\d+\.\d+\.\d+)\]/gm)].map((match) => match[1]);
+  return [...changelog.matchAll(/^## \[(\d+\.\d+\.\d+)\]\s*[—-]\s*\d{4}-\d{2}-\d{2}/gm)].map((match) => match[1]);
+}
+
+function unreleasedVersions() {
+  const changelog = readFileSync(path.join(root, "CHANGELOG.md"), "utf8");
+  return [...changelog.matchAll(/^## \[(\d+\.\d+\.\d+)\]\s*[—-]\s*Unreleased/gmi)].map((match) => match[1]);
 }
 
 function createStorage() {
@@ -70,6 +75,9 @@ test("release selector has a bounded GitHub request and a complete changelog fal
     assert.match(fallback, new RegExp(`tag_name:\\s*\"v${version.replaceAll(".", "\\.")}\"`));
   }
 
+  for (const version of unreleasedVersions()) {
+    assert.ok(!fallback.includes(`tag_name: "v${version}"`), "unpublished source must not appear in offline releases");
+  }
   assert.match(resilience, /AbortController/);
   assert.match(resilience, /RELEASE_REQUEST_TIMEOUT_MS/);
   assert.match(resilience, /NexoraReleaseFallback/);
@@ -111,7 +119,7 @@ test("live GitHub releases remain authoritative and are merged with historical f
   assert.equal(response.headers.get("X-Nexora-Release-Source"), "github-api");
   assert.equal(current.assets[0].name, "Nexora-Client-3.3.3-UNSIGNED-TEST.exe");
   assert.ok(releases.some((release) => release.tag_name === "v0.3.0"));
-  assert.match(localStorage.getItem("nexora-site-release-cache-v1"), /Nexora-Client-3\.3\.3/);
+  assert.match(localStorage.getItem("nexora-site-release-cache-v2"), /Nexora-Client-3\.3\.3/);
 });
 
 test("a stalled GitHub release request resolves to the complete fallback catalog", async () => {
@@ -125,7 +133,9 @@ test("a stalled GitHub release request resolves to the complete fallback catalog
     else init.signal?.addEventListener("abort", abort, { once: true });
   });
 
-  const { window } = bootRuntime(stalledFetch, { immediateTimeout: true });
+  const { window, localStorage } = bootRuntime(stalledFetch, { immediateTimeout: true });
+  // The v1 cache could contain fabricated release metadata for a source candidate.
+  localStorage.setItem("nexora-site-release-cache-v1", JSON.stringify([{ tag_name: "v99.0.0", assets: [] }]));
   const response = await window.fetch(releasesApi);
   const releases = await response.json();
 
@@ -135,4 +145,8 @@ test("a stalled GitHub release request resolves to the complete fallback catalog
     changelogVersions().map((version) => `v${version}`),
   );
   assert.ok(releases.every((release) => Array.isArray(release.assets)));
+  assert.ok(!releases.some((release) => release.tag_name === "v99.0.0"));
+  for (const version of unreleasedVersions()) {
+    assert.ok(!releases.some((release) => release.tag_name === `v${version}`));
+  }
 });

@@ -3,7 +3,7 @@
 
   const RELEASES_API = "https://api.github.com/repos/Onmaynec/Nexora/releases";
   const RELEASE_REQUEST_TIMEOUT_MS = 5000;
-  const RELEASE_CACHE_KEY = "nexora-site-release-cache-v1";
+  const RELEASE_CACHE_KEY = "nexora-site-release-cache-v2";
   const originalFetch = window.fetch.bind(window);
 
   function resolveUrl(input) {
@@ -106,7 +106,7 @@
 
       const liveReleases = await response.json();
       const mergedReleases = mergeReleaseSources(liveReleases, staticFallbackReleases());
-      writeReleaseCache(mergedReleases);
+      writeReleaseCache(liveReleases);
       return releaseJsonResponse(mergedReleases, "github-api");
     } catch (error) {
       if (isReleaseRequest(url) && fallbackReleases().length) {

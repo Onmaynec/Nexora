@@ -745,7 +745,7 @@
     const workflow = workflowResult.status === "fulfilled" ? workflowResult.value?.workflow_runs?.[0] : null;
     const activity = activityResult.status === "fulfilled" && Array.isArray(activityResult.value) ? activityResult.value : [];
 
-    const version = String(packageData?.version || releases[0]?.tag_name || FALLBACK_VERSION).replace(/^v/, "");
+    const version = String(packageData?.version || FALLBACK_VERSION).replace(/^v/, "");
     document.querySelectorAll("[data-current-version]").forEach((element) => { element.textContent = version; });
 
     if (repo) {
@@ -756,7 +756,7 @@
 
     state.releases = releases;
     document.querySelector("[data-stat-releases]")?.replaceChildren(document.createTextNode(formatNumber(releases.length)));
-    populateReleaseSelector(version);
+    populateReleaseSelector();
     renderActivity(activity.slice(-12));
     setWorkflow(workflow);
 
@@ -839,12 +839,12 @@
   }
 
   const releaseSelect = document.querySelector("[data-release-select]");
-  function populateReleaseSelector(version) {
+  function populateReleaseSelector() {
     if (!releaseSelect) return;
     releaseSelect.replaceChildren();
     const releases = state.releases;
     if (!releases.length) {
-      const option = new Option(version, "fallback");
+      const option = new Option(t("releaseFallback"), "fallback");
       releaseSelect.add(option);
       state.selectedRelease = null;
       renderSelectedRelease();

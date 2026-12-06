@@ -10,21 +10,15 @@ const outputPath = path.join(websiteRoot, "release-fallback.js");
 const repository = "Onmaynec/Nexora";
 
 export function parseReleaseHistory(markdown) {
-  const matches = [...markdown.matchAll(/^## \[(\d+\.\d+\.\d+)\]\s*[—-]\s*(Unreleased|\d{4}-\d{2}-\d{2})([^\n]*)$/gmi)];
-  const releases = [];
-  for (let index = 0; index < matches.length; index += 1) {
-    const [, version, dateToken, suffix = ""] = matches[index];
-    const nextDated = matches.slice(index + 1).find((entry) => /^\d{4}-\d{2}-\d{2}$/.test(entry[2]));
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(dateToken) ? dateToken : nextDated?.[2];
-    if (!date) throw new Error(`Unreleased ${version} requires a later dated changelog entry for deterministic fallback metadata.`);
-    releases.push({
-      version,
-      date,
-      // Fallback metadata must never upgrade an unsigned/historical line to a stable claim.
-      prerelease: true,
-      sourceLabel: dateToken.toLowerCase() === "unreleased" ? "Unreleased" : suffix.trim(),
-    });
-  }
+  // Dated history is eligible for the offline catalog; an Unreleased heading
+  // is a source candidate, not proof of a downloadable tag or GitHub Release.
+  const matches = [...markdown.matchAll(/^## \[(\d+\.\d+\.\d+)\]\s*[—-]\s*(\d{4}-\d{2}-\d{2})([^\n]*)$/gm)];
+  const releases = matches.map(([, version, date, suffix = ""]) => ({
+    version, date,
+    // Fallback metadata must never upgrade an unsigned/historical line to a stable claim.
+    prerelease: true,
+    sourceLabel: suffix.trim(),
+  }));
   return releases;
 }
 

@@ -34,7 +34,7 @@
     "test:soak": "node scripts/soak-test.cjs",
     "audit:security": "node scripts/security-audit.cjs",
     "release:sync-version": "node scripts/sync-release-metadata.cjs",
-    "release:check": "node scripts/sync-release-metadata.cjs --check && npm run release:consistency && npm run check && npm run test:unit && npm run test:performance && npm run audit:security",
+    "release:check": "node scripts/sync-release-metadata.cjs --check && npm run release:consistency && node website/generate-release-fallback.mjs --check && node --test website/release-resilience.test.cjs && npm run check && npm run test:unit && npm run test:performance && npm run audit:security",
     "release:tag-check": "node scripts/check-release-tag.cjs",
     "release:signing-check": "node scripts/check-release-signing.cjs",
     "electron:client": "electron electron/client-main.cjs",
