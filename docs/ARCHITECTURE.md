@@ -2,7 +2,7 @@
 
 ## Scope and release state
 
-This document describes the `release/3.6.0-connect` implementation candidate. It does not claim that `v3.6.0` is published.
+Документ описывает кандидата Connect Stabilization на основе `main`, а не опубликованный релиз `v3.6.0`. См. [стабилизацию](releases/3.6.0/STABILIZATION.md).
 
 - Application API: v3, extended additively;
 - Local Server database: SQLite schema 10;

@@ -7,7 +7,7 @@
   "signed": false,
   "distribution": "signed-stable-pending-evidence",
   "repository": "Onmaynec/Nexora",
-  "branch": "release/3.6.0-connect",
+  "branch": "main",
   "baseline": "3.5.0",
   "releaseWorkflow": ".github/workflows/release.yml",
   "requiredEnvironment": "nexora-production-release",

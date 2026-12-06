@@ -5,7 +5,7 @@ Every checked item requires real evidence. An unchecked external prerequisite bl
 ## 1. Identity and repository state
 
 - [ ] Version is `3.6.0` in package, lockfile, Client handshake, Android and website.
-- [ ] Branch is `release/3.6.0-connect`; changes were not made directly in `main`.
+- [ ] Stabilization changes are reviewed against `main`; the previous Connect branch is historical.
 - [ ] PR targets the latest verified `main` baseline.
 - [ ] README, docs portal, architecture, security, operations and release records agree.
 - [ ] Canonical release notes/verification and root compatibility pointers exist.

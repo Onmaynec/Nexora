@@ -144,35 +144,37 @@ const npmCli = [
   path.join(path.dirname(process.execPath), "..", "node_modules", "npm", "bin", "npm-cli.js"),
 ].find((candidate) => candidate && path.basename(candidate).toLowerCase() === "npm-cli.js" && fs.existsSync(candidate));
 
-const audit = npmCli ? spawnSync(process.execPath, [npmCli, "audit", "--omit=dev", "--audit-level=high", "--json"], {
-  cwd: root,
-  encoding: "utf8",
-  shell: false,
-  env: { ...process.env, NPM_CONFIG_CACHE: process.env.NPM_CONFIG_CACHE || path.join(osTmp(), "nexora-npm-cache") },
-}) : { error: new Error("npm CLI entrypoint is not available"), stdout: "" };
-
 function osTmp() {
   return process.env.TEMP || process.env.TMP || "/tmp";
 }
 
-try {
-  if (audit.error) throw audit.error;
-  const report = JSON.parse(audit.stdout || "{}");
-  const high = Number(report.metadata?.vulnerabilities?.high || 0);
-  const critical = Number(report.metadata?.vulnerabilities?.critical || 0);
-  console.log(`${high + critical === 0 ? "PASS" : "FAIL"} production dependencies: high=${high}, critical=${critical}`);
-  for (const [name, item] of Object.entries(report.vulnerabilities || {})) {
-    if (!["high", "critical"].includes(item.severity)) continue;
-    const via = (item.via || []).map((entry) => typeof entry === "string" ? entry : entry.name).filter(Boolean).join(", ");
-    const resolution = item.fixAvailable === false ? "no automatic fix" : item.fixAvailable === true ? "compatible fix" : "dependency update required";
-    console.log(`FAIL dependency ${name}: ${item.severity}; via=${via || name}; ${resolution}`);
+for (const [scope, args] of [["production dependencies", ["--omit=dev"]], ["complete dependency tree (including Electron)", []]]) {
+  const audit = npmCli ? spawnSync(process.execPath, [npmCli, "audit", ...args, "--audit-level=high", "--json"], {
+    cwd: root,
+    encoding: "utf8",
+    shell: false,
+    env: { ...process.env, NPM_CONFIG_CACHE: process.env.NPM_CONFIG_CACHE || path.join(osTmp(), "nexora-npm-cache") },
+  }) : { error: new Error("npm CLI entrypoint is not available"), stdout: "" };
+
+  try {
+    if (audit.error) throw audit.error;
+    const report = JSON.parse(audit.stdout || "{}");
+    const high = Number(report.metadata?.vulnerabilities?.high || 0);
+    const critical = Number(report.metadata?.vulnerabilities?.critical || 0);
+    console.log(`${high + critical === 0 ? "PASS" : "FAIL"} ${scope}: high=${high}, critical=${critical}`);
+    for (const [name, item] of Object.entries(report.vulnerabilities || {})) {
+      if (!["high", "critical"].includes(item.severity)) continue;
+      const via = (item.via || []).map((entry) => typeof entry === "string" ? entry : entry.name).filter(Boolean).join(", ");
+      const resolution = item.fixAvailable === false ? "no automatic fix" : item.fixAvailable === true ? "compatible fix" : "dependency update required";
+      console.log(`FAIL dependency ${name}: ${item.severity}; via=${via || name}; ${resolution}`);
+    }
+    if (!report.metadata?.vulnerabilities || report.error) throw new Error("npm audit metadata unavailable");
+    if (audit.status !== 0 && high + critical === 0) throw new Error(`npm audit exited with status ${audit.status} without vulnerability evidence`);
+    if (high || critical) failed = true;
+  } catch (error) {
+    console.log(`FAIL ${scope} audit result unavailable: ${String(error?.message || "unknown error")}`);
+    failed = true;
   }
-  if (!report.metadata?.vulnerabilities || report.error) throw new Error("npm audit metadata unavailable");
-  if (audit.status !== 0 && high + critical === 0) throw new Error(`npm audit exited with status ${audit.status} without vulnerability evidence`);
-  if (high || critical) failed = true;
-} catch (error) {
-  console.log(`FAIL npm audit result unavailable: ${String(error?.message || "unknown error")}`);
-  failed = true;
 }
 
 if (failed) process.exitCode = 1;

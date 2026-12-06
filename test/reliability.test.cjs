@@ -117,6 +117,9 @@ test("резервная копия атомарно возвращает баз
   await store.mutate((state) => { state.users[0].displayName = "Changed"; });
   await fs.writeFile(path.join(uploadsDir, "kept.txt"), "changed");
   await maintenance.restoreBackup(backup.directory);
+  const preRestore = (await maintenance.backupList()).find((item) => item.reason === "pre-restore");
+  assert.equal(preRestore.attachmentIntegrity, "incomplete");
+  await assert.rejects(maintenance.verifyBackup(preRestore.directory), /неполный/);
 
   assert.equal(store.read((state) => state.users[0].displayName), "Legacy User");
   assert.equal(await fs.readFile(path.join(uploadsDir, "kept.txt"), "utf8"), "backup payload");

@@ -34,7 +34,7 @@
     "test:soak": "node scripts/soak-test.cjs",
     "audit:security": "node scripts/security-audit.cjs",
     "release:sync-version": "node scripts/sync-release-metadata.cjs",
-    "release:check": "node scripts/sync-release-metadata.cjs --check && npm run release:consistency && npm run check && npm run test:unit && npm run test:performance && npm run audit:security",
+    "release:check": "node scripts/sync-release-metadata.cjs --check && npm run release:consistency && node website/generate-release-fallback.mjs --check && node --test website/release-resilience.test.cjs && npm run check && npm run test:unit && npm run test:performance && npm run audit:security",
     "release:tag-check": "node scripts/check-release-tag.cjs",
     "release:signing-check": "node scripts/check-release-signing.cjs",
     "electron:client": "electron electron/client-main.cjs",
@@ -54,19 +54,23 @@
     "framer-motion": "^12.23.6",
     "lucide-react": "^0.525.0",
     "multer": "^2.0.2",
-    "node-forge": "^1.3.1",
+    "node-forge": "^1.4.4",
     "qrcode": "^1.5.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "socket.io": "^4.8.1",
-    "socket.io-client": "^4.8.1"
+    "socket.io": "^4.8.4",
+    "socket.io-client": "^4.8.4"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.6.0",
     "concurrently": "^9.2.0",
-    "electron": "43.1.1",
-    "electron-builder": "26.15.3",
+    "electron": "43.9.1",
+    "electron-builder": "26.18.0",
     "supertest": "^7.1.3",
     "vite": "^7.0.4"
+  },
+  "overrides": {
+    "ws": "8.23.1",
+    "tar": "8.0.2"
   }
 }

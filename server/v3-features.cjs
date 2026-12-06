@@ -174,7 +174,7 @@ function mountV3Features(options) {
   }
 
   async function processScheduled() {
-    if (scheduling) return;
+    if (scheduling || store.read((state) => state.settings.emergencyReadOnly)) return;
     scheduling = true;
     try {
       const due = store.read((state) => state.scheduledMessages
@@ -192,6 +192,7 @@ function mountV3Features(options) {
           });
           emitMessage(result);
         } catch (error) {
+          if (error.code === "SERVER_READ_ONLY") break;
           await store.mutate((state) => {
             const current = state.scheduledMessages.find((item) => item.id === scheduled.id);
             if (current) Object.assign(current, { status: "failed", error: cleanLine(error.message, 180), updatedAt: nowIso() });

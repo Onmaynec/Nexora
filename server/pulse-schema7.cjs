@@ -369,8 +369,8 @@ async function upgradeStoreToSchema7(store, options = {}) {
   if (store.__nexoraSchema7Patched) return migration;
 
   const originalPersistState = store.persistState.bind(store);
-  store.persistState = function persistStateSchema7(nextState) {
-    const result = originalPersistState(nextState);
+  store.persistState = function persistStateSchema7(nextState, transactionWork) {
+    const result = originalPersistState(nextState, transactionWork);
     enforceSchemaVersion(this);
     return result;
   };

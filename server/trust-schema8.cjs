@@ -262,8 +262,8 @@ async function upgradeStoreToSchema8(store, options = {}) {
   if (store.__nexoraSchema8Patched) return migration;
 
   const originalPersistState = store.persistState.bind(store);
-  store.persistState = function persistStateSchema8(nextState) {
-    const result = originalPersistState(nextState);
+  store.persistState = function persistStateSchema8(nextState, transactionWork) {
+    const result = originalPersistState(nextState, transactionWork);
     enforceSchemaVersion(this);
     return result;
   };

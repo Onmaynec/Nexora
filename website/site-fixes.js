@@ -165,10 +165,6 @@
         element.textContent = FALLBACK_VERSION;
       }
     });
-    const fallbackOption = document.querySelector('[data-release-select] option[value="fallback"]');
-    if (fallbackOption && fallbackOption.textContent.trim() === "3.2.4") {
-      fallbackOption.textContent = FALLBACK_VERSION;
-    }
   }
 
   function applyLocalization() {

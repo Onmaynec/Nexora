@@ -421,22 +421,48 @@ async function mountConnect({
     return value;
   }
 
-  function readIdempotency(userId, scope, key) {
+  function readIdempotency(userId, scope, key, requestHash, legacyScope = null) {
     if (!key) return null;
-    const row = store.db.prepare(`SELECT status_code,response_json,expires_at FROM connect_idempotency
-      WHERE user_id=? AND scope=? AND key_hash=?`).get(userId, scope, hash(key));
+    const statement = store.db.prepare(`SELECT status_code,response_json,expires_at FROM connect_idempotency
+      WHERE user_id=? AND scope=? AND key_hash=?`);
+    const row = statement.get(userId, scope, hash(key)) || (legacyScope ? statement.get(userId, legacyScope, hash(key)) : null);
     if (!row || Date.parse(row.expires_at) <= Date.now()) return null;
-    try { return { status: Number(row.status_code), body: JSON.parse(row.response_json) }; } catch { return null; }
+    let envelope;
+    try { envelope = JSON.parse(row.response_json); } catch { envelope = null; }
+    // Older entries without a request fingerprint cannot safely replay a different operation.
+    if (!envelope || envelope.requestHash !== requestHash || !envelope.body) {
+      throw connectError("Ключ идемпотентности уже связан с другой операцией.", "STATE_CONFLICT", 409);
+    }
+    return { status: Number(row.status_code), body: { ...envelope.body, duplicate: true } };
   }
 
-  function writeIdempotency(userId, scope, key, status, body) {
-    if (!key) return;
+  function writeIdempotency(userId, scope, key, requestHash, status, body) {
     store.db.prepare(`INSERT INTO connect_idempotency
       (user_id,scope,key_hash,status_code,response_json,created_at,expires_at)
       VALUES(?,?,?,?,?,?,?)
       ON CONFLICT(user_id,scope,key_hash) DO UPDATE SET
         status_code=excluded.status_code,response_json=excluded.response_json,expires_at=excluded.expires_at`)
-      .run(userId, scope, hash(key), status, JSON.stringify(body), nowIso(), new Date(Date.now() + 24 * 60 * 60 * 1_000).toISOString());
+      .run(userId, scope, hash(key), status, JSON.stringify({ requestHash, body }), nowIso(), new Date(Date.now() + 24 * 60 * 60 * 1_000).toISOString());
+  }
+
+  // The lookup is in the serialized mutation queue. Audit and replay result are
+  // written in the SAME SQLite transaction as the contact state transition.
+  async function mutateContactIdempotently({ userId, scope, key, requestHash, legacyScope, requestId, mutate, describe }) {
+    return store.mutate((state) => {
+      const replay = readIdempotency(userId, scope, key, requestHash, legacyScope);
+      if (replay) return { replay: true, ...replay };
+      const result = mutate(state);
+      const description = describe(state, result);
+      return { result, ...description, body: { ...description.body, requestId } };
+    }, {
+      beforeCommit: (_db, _state, record) => {
+        if (record.replay) return;
+        writeIdempotency(userId, scope, key, requestHash, record.status, record.body);
+        if (!record.result.duplicate) {
+          appendConnectAudit(userId, record.auditAction, record.targetId, record.result.item.id);
+        }
+      },
+    });
   }
 
   function expireRequest(item, timestamp = Date.now()) {
@@ -773,45 +799,45 @@ async function mountConnect({
     const auth = currentAuth(request);
     const key = idempotencyKey(request);
     const scope = "contact.request.create";
-    cleanupIdempotency();
-    const duplicate = readIdempotency(auth.user.id, scope, key);
-    if (duplicate) return response.status(duplicate.status).json({ ...duplicate.body, duplicate: true });
     const targetId = cleanLine(request.body?.userId, 160);
     if (!SAFE_ID.test(targetId) || targetId === auth.user.id) throw connectError("Некорректный пользователь.", "VALIDATION_FAILED", 400);
-    const rate = limiter.consume(`contact-request:${auth.user.id}`, 20, 60 * 60 * 1_000);
-    if (!rate.ok) throw connectError("Лимит заявок превышен.", "RATE_LIMITED", 429, { retryAfter: rate.retryAfter });
-
-    const result = await store.mutate((state) => {
-      const target = findUser(state, targetId);
-      if (!target) throw connectError("Пользователь не найден.", "RESOURCE_NOT_FOUND", 404);
-      if (isBlockedEither(state, auth.user.id, targetId)) throw connectError("Операция запрещена политикой блокировки.", "CONTACT_BLOCKED", 403);
-      if (areContacts(state, auth.user.id, targetId)) throw connectError("Пользователь уже в контактах.", "STATE_CONFLICT", 409);
-      const related = state.contactRequests.filter((item) => [item.fromUserId, item.toUserId].includes(auth.user.id) && [item.fromUserId, item.toUserId].includes(targetId));
-      for (const item of related) expireRequest(item);
-      const pending = related.find((item) => item.status === "pending");
-      if (pending) {
-        if (pending.fromUserId === auth.user.id) return { item: pending, duplicate: true };
-        throw connectError("Уже существует входящая заявка.", "STATE_CONFLICT", 409, { requestId: pending.id });
-      }
-      const item = {
-        id: crypto.randomUUID(),
-        fromUserId: auth.user.id,
-        toUserId: targetId,
-        status: "pending",
-        createdAt: nowIso(),
-        expiresAt: new Date(Date.now() + CONTACT_REQUEST_TTL_MS).toISOString(),
-        resolvedAt: null,
-      };
-      state.contactRequests.push(item);
-      appendEvent(state, { type: "contact.request_changed", actorId: auth.user.id, userIds: [auth.user.id, targetId], payload: { requestId: item.id, status: item.status } });
-      return { item, duplicate: false };
+    const record = await mutateContactIdempotently({
+      userId: auth.user.id, scope, key, requestHash: hash(JSON.stringify({ targetId })), requestId: request.connectRequestId,
+      mutate: (state) => {
+        const rate = limiter.consume(`contact-request:${auth.user.id}`, 20, 60 * 60 * 1_000);
+        if (!rate.ok) throw connectError("Лимит заявок превышен.", "RATE_LIMITED", 429, { retryAfter: rate.retryAfter });
+        const target = findUser(state, targetId);
+        if (!target) throw connectError("Пользователь не найден.", "RESOURCE_NOT_FOUND", 404);
+        if (isBlockedEither(state, auth.user.id, targetId)) throw connectError("Операция запрещена политикой блокировки.", "CONTACT_BLOCKED", 403);
+        if (areContacts(state, auth.user.id, targetId)) throw connectError("Пользователь уже в контактах.", "STATE_CONFLICT", 409);
+        const related = state.contactRequests.filter((item) => [item.fromUserId, item.toUserId].includes(auth.user.id) && [item.fromUserId, item.toUserId].includes(targetId));
+        for (const item of related) expireRequest(item);
+        const pending = related.find((item) => item.status === "pending");
+        if (pending) {
+          if (pending.fromUserId === auth.user.id) return { item: pending, duplicate: true };
+          throw connectError("Уже существует входящая заявка.", "STATE_CONFLICT", 409, { requestId: pending.id });
+        }
+        const item = {
+          id: crypto.randomUUID(),
+          fromUserId: auth.user.id,
+          toUserId: targetId,
+          status: "pending",
+          createdAt: nowIso(),
+          expiresAt: new Date(Date.now() + CONTACT_REQUEST_TTL_MS).toISOString(),
+          resolvedAt: null,
+        };
+        state.contactRequests.push(item);
+        appendEvent(state, { type: "contact.request_changed", actorId: auth.user.id, userIds: [auth.user.id, targetId], payload: { requestId: item.id, status: item.status } });
+        return { item, duplicate: false };
+      },
+      describe: (state, result) => ({
+        status: result.duplicate ? 200 : 201,
+        auditAction: "contact.request_created", targetId,
+        body: { ok: true, contactRequest: requestView(state, result.item, auth.user.id), duplicate: result.duplicate },
+      }),
     });
-    appendConnectAudit(auth.user.id, "contact.request_created", targetId, result.item.id);
-    const body = { ok: true, requestId: request.connectRequestId, contactRequest: requestView(store.read(), result.item, auth.user.id), duplicate: result.duplicate };
-    const status = result.duplicate ? 200 : 201;
-    writeIdempotency(auth.user.id, scope, key, status, body);
-    emitRequestChange(result.item, "created");
-    response.status(status).json(body);
+    if (!record.replay && !record.result.duplicate) emitRequestChange(record.result.item, "created");
+    response.status(record.status).json(record.body);
   }));
 
   app.patch("/api/v3/contacts/requests/:id", authRequired, asyncRoute(async (request, response) => {
@@ -820,47 +846,47 @@ async function mountConnect({
     const action = cleanLine(request.body?.action, 24);
     if (!SAFE_ID.test(requestId) || !["accept", "reject", "cancel"].includes(action)) throw connectError("Некорректный переход заявки.", "VALIDATION_FAILED", 400);
     const key = idempotencyKey(request);
-    const scope = `contact.request.${requestId}.${action}`;
-    const duplicate = readIdempotency(auth.user.id, scope, key);
-    if (duplicate) return response.status(duplicate.status).json({ ...duplicate.body, duplicate: true });
-
-    const result = await store.mutate((state) => {
-      const item = state.contactRequests.find((candidate) => candidate.id === requestId && [candidate.fromUserId, candidate.toUserId].includes(auth.user.id));
-      if (!item) throw connectError("Заявка не найдена.", "RESOURCE_NOT_FOUND", 404);
-      expireRequest(item);
-      const targetState = action === "accept" ? "accepted" : action === "reject" ? "rejected" : "cancelled";
-      if (item.status === targetState) return { item, duplicate: true, conversation: null };
-      if (item.status !== "pending") throw connectError("Состояние заявки изменилось.", "STATE_CONFLICT", 409, { currentState: item.status });
-      if (action === "cancel" && item.fromUserId !== auth.user.id) throw connectError("Отменить заявку может только отправитель.", "FORBIDDEN", 403);
-      if (["accept", "reject"].includes(action) && item.toUserId !== auth.user.id) throw connectError("Решение принимает получатель заявки.", "FORBIDDEN", 403);
-      if (isBlockedEither(state, item.fromUserId, item.toUserId)) throw connectError("Операция запрещена политикой блокировки.", "CONTACT_BLOCKED", 403);
-      item.status = targetState;
-      item.resolvedAt = nowIso();
-      let conversation = null;
-      if (targetState === "accepted") {
-        const [userAId, userBId] = [item.fromUserId, item.toUserId].sort();
-        if (!areContacts(state, userAId, userBId)) state.contacts.push({ id: crypto.randomUUID(), userAId, userBId, createdAt: nowIso() });
-        conversation = state.conversations.find((candidate) => candidate.type === "dm" && candidate.userIds.includes(userAId) && candidate.userIds.includes(userBId));
-        if (!conversation) {
-          conversation = { id: crypto.randomUUID(), type: "dm", userIds: [userAId, userBId], roomId: null, createdAt: nowIso() };
-          state.conversations.push(conversation);
+    const scope = "contact.request.transition";
+    const record = await mutateContactIdempotently({
+      userId: auth.user.id, scope, key, requestHash: hash(JSON.stringify({ requestId, action })),
+      legacyScope: `contact.request.${requestId}.${action}`, requestId: request.connectRequestId,
+      mutate: (state) => {
+        const item = state.contactRequests.find((candidate) => candidate.id === requestId && [candidate.fromUserId, candidate.toUserId].includes(auth.user.id));
+        if (!item) throw connectError("Заявка не найдена.", "RESOURCE_NOT_FOUND", 404);
+        expireRequest(item);
+        const targetState = action === "accept" ? "accepted" : action === "reject" ? "rejected" : "cancelled";
+        if (action === "cancel" && item.fromUserId !== auth.user.id) throw connectError("Отменить заявку может только отправитель.", "FORBIDDEN", 403);
+        if (["accept", "reject"].includes(action) && item.toUserId !== auth.user.id) throw connectError("Решение принимает получатель заявки.", "FORBIDDEN", 403);
+        if (isBlockedEither(state, item.fromUserId, item.toUserId)) throw connectError("Операция запрещена политикой блокировки.", "CONTACT_BLOCKED", 403);
+        if (item.status === targetState) {
+          const conversation = targetState === "accepted" ? state.conversations.find((candidate) => candidate.type === "dm" && candidate.userIds.includes(item.fromUserId) && candidate.userIds.includes(item.toUserId)) : null;
+          return { item, duplicate: true, conversation };
         }
-      }
-      appendEvent(state, { type: "contact.request_changed", actorId: auth.user.id, userIds: [item.fromUserId, item.toUserId], payload: { requestId: item.id, status: item.status } });
-      return { item, duplicate: false, conversation };
+        if (item.status !== "pending") throw connectError("Состояние заявки изменилось.", "STATE_CONFLICT", 409, { currentState: item.status });
+        item.status = targetState;
+        item.resolvedAt = nowIso();
+        let conversation = null;
+        if (targetState === "accepted") {
+          const [userAId, userBId] = [item.fromUserId, item.toUserId].sort();
+          if (!areContacts(state, userAId, userBId)) state.contacts.push({ id: crypto.randomUUID(), userAId, userBId, createdAt: nowIso() });
+          conversation = state.conversations.find((candidate) => candidate.type === "dm" && candidate.userIds.includes(userAId) && candidate.userIds.includes(userBId));
+          if (!conversation) {
+            conversation = { id: crypto.randomUUID(), type: "dm", userIds: [userAId, userBId], roomId: null, createdAt: nowIso() };
+            state.conversations.push(conversation);
+          }
+        }
+        appendEvent(state, { type: "contact.request_changed", actorId: auth.user.id, userIds: [item.fromUserId, item.toUserId], payload: { requestId: item.id, status: item.status } });
+        return { item, duplicate: false, conversation };
+      },
+      describe: (state, result) => ({
+        status: 200,
+        auditAction: { accept: "contact.request_accepted", reject: "contact.request_rejected", cancel: "contact.request_cancelled" }[action],
+        targetId: otherParticipant({ callerId: result.item.fromUserId, calleeId: result.item.toUserId }, auth.user.id),
+        body: { ok: true, contactRequest: requestView(state, result.item, auth.user.id), conversationId: result.conversation?.id ?? null, duplicate: result.duplicate },
+      }),
     });
-    const auditAction = { accept: "contact.request_accepted", reject: "contact.request_rejected", cancel: "contact.request_cancelled" }[action];
-    appendConnectAudit(auth.user.id, auditAction, otherParticipant({ callerId: result.item.fromUserId, calleeId: result.item.toUserId }, auth.user.id), result.item.id);
-    const body = {
-      ok: true,
-      requestId: request.connectRequestId,
-      contactRequest: requestView(store.read(), result.item, auth.user.id),
-      conversationId: result.conversation?.id ?? null,
-      duplicate: result.duplicate,
-    };
-    writeIdempotency(auth.user.id, scope, key, 200, body);
-    emitRequestChange(result.item, action);
-    response.json(body);
+    if (!record.replay && !record.result.duplicate) emitRequestChange(record.result.item, action);
+    response.status(record.status).json(record.body);
   }));
 
   app.delete("/api/v3/contacts/:userId", authRequired, asyncRoute(async (request, response) => {

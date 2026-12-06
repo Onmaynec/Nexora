@@ -2,12 +2,12 @@
 
 Официальная точка входа в product, architecture, security, operations, testing и release documentation.
 
-## Current status
+## Текущее состояние
 
 | Параметр | Значение |
 |---|---|
 | Current repository version | `3.6.0` |
-| Classification | Connect implementation candidate |
+| Classification | Connect Stabilization — кандидат исходников |
 | Publication | Blocked pending exact-head gates, independent review, production TURN, signing and installed cross-platform acceptance |
 | Published source baseline | Nexora `3.5.0` Mobile Continuity |
 | Signed production baseline | `3.1.2` |
@@ -18,7 +18,7 @@
 
 Nexora 3.6.0 adds contacts, request/block lifecycle, privacy-aware presence and read receipts, one-to-one WebRTC voice calls, short-lived TURN credentials, minimal call history and safe profile deep links. It is not a published stable release until every blocker in the canonical verification/evidence records is closed.
 
-## Quick navigation
+## Быстрая навигация
 
 | Задача | Документ |
 |---|---|
@@ -33,10 +33,11 @@ Nexora 3.6.0 adds contacts, request/block lifecycle, privacy-aware presence and 
 | Выпустить версию | [Release Policy](RELEASE_POLICY.md), [GitHub Release](GITHUB_RELEASE.md), [Checklist](RELEASE_CHECKLIST.md) |
 | Получить поддержку | [Support Policy](../SUPPORT.md) |
 
-## Canonical Connect 3.6.0 documents
+## Документы Connect 3.6.0
 
 | Документ | Назначение | Статус |
 |---|---|---|
+| [Стабилизация](releases/3.6.0/STABILIZATION.md) | Исправления аудита, регрессии, ограничения | Кандидат |
 | [Release Notes](releases/3.6.0/RELEASE_NOTES.md) | user result, migration, compatibility, security and prerequisites | Candidate |
 | [Release Verification](releases/3.6.0/RELEASE_VERIFICATION.md) | implementation, test and release evidence ledger | In progress |
 | [Current release evidence](../release-evidence/current.json) | machine-readable identity, policy, blockers and asset plan | Blocking authority |

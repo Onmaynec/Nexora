@@ -1,6 +1,8 @@
 "use strict";
 
 const fs = require("node:fs/promises");
+const { createReadStream } = require("node:fs");
+const { DatabaseSync } = require("node:sqlite");
 const crypto = require("node:crypto");
 const path = require("node:path");
 const { promisify } = require("node:util");
@@ -36,6 +38,39 @@ async function regularFiles(directory) {
     else if (entry.isFile()) files.push(itemPath);
   }
   return files;
+}
+
+async function sha256File(file) {
+  const hash = crypto.createHash("sha256");
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest("hex");
+}
+
+async function attachmentManifest(databasePath, uploadsPath) {
+  // Read the copied database, not the live in-memory state, so the inventory
+  // represents the exact SQLite snapshot being backed up.
+  const snapshot = new DatabaseSync(databasePath, { readOnly: true });
+  let rows;
+  try {
+    rows = snapshot.prepare("SELECT id,stored_name,size,data FROM files ORDER BY id").all();
+  } finally { snapshot.close(); }
+  const entries = [];
+  for (const row of rows) {
+    const record = JSON.parse(row.data);
+    if (record.deletedAt) continue;
+    const name = row.stored_name;
+    if (typeof name !== "string" || !name || name === "." || name === ".." ||
+        name.includes("/") || name.includes("\\") || path.basename(name) !== name) {
+      throw new Error("Резервная копия содержит недопустимое имя вложения.");
+    }
+    const filename = path.join(uploadsPath, name);
+    const stat = await fs.lstat(filename).catch(() => null);
+    if (!stat?.isFile() || stat.size !== Number(row.size)) {
+      throw Object.assign(new Error(`Резервная копия неполная или повреждена: вложение ${row.id} отсутствует либо имеет неверный размер.`), { code: "BACKUP_ATTACHMENT_INVALID" });
+    }
+    entries.push({ id: row.id, name, size: stat.size, sha256: await sha256File(filename) });
+  }
+  return entries;
 }
 
 async function deriveBackupKey(passphrase, salt) {
@@ -196,6 +231,17 @@ class MaintenanceService {
         recursive: true,
         filter: (source) => path.basename(source) !== ".incoming",
       });
+      let attachments = null;
+      let attachmentIntegrity = "sha256";
+      try {
+        attachments = await attachmentManifest(path.join(temporary, "nexora.sqlite"), path.join(temporary, "uploads"));
+      } catch (error) {
+        // A pre-restore forensic snapshot must preserve the broken live state
+        // without being advertised as a usable recovery point.
+        if (!options.allowIncompletePreRestore || error.code !== "BACKUP_ATTACHMENT_INVALID") throw error;
+        attachmentIntegrity = "incomplete";
+        this.log("Предварительный снимок восстановления неполный: " + error.message, "warn");
+      }
       let encryption = null;
       if (passphrase) {
         const salt = crypto.randomBytes(16);
@@ -222,7 +268,9 @@ class MaintenanceService {
       }
       const manifest = {
         format: "nexora-sqlite-backup",
-        formatVersion: 1,
+        formatVersion: 2,
+        attachmentIntegrity,
+        attachments,
         appVersion: this.appVersion,
         schemaVersion: this.store.stats().schemaVersion,
         createdAt: createdAt.toISOString(),
@@ -288,18 +336,27 @@ class MaintenanceService {
     const resolved = path.resolve(directory);
     const manifest = await fs.readFile(path.join(resolved, "manifest.json"), "utf8").then(JSON.parse).catch(() => null);
     if (!manifest || manifest.format !== "nexora-sqlite-backup") throw new Error("Выбранная папка не является резервной копией Nexora.");
+    if (manifest.attachmentIntegrity === "incomplete") throw new Error("Предварительный снимок неполный и не пригоден для восстановления.");
     const materialized = manifest.encrypted ? await this.materializeEncryptedBackup(resolved, manifest, passphrase) : resolved;
     const databasePath = path.join(materialized, "nexora.sqlite");
-    const check = SqliteStore.checkDatabaseFile(databasePath);
-    if (!check.ok) {
+    try {
+      const check = SqliteStore.checkDatabaseFile(databasePath);
+      if (!check.ok) throw new Error(`Резервная копия повреждена: ${check.details}`);
+      const uploadsPath = path.join(materialized, "uploads");
+      if (!(await exists(uploadsPath))) throw new Error("В резервной копии отсутствует папка uploads.");
+      const actual = await attachmentManifest(databasePath, uploadsPath);
+      const formatVersion = manifest.formatVersion ?? 1;
+      if (![1, 2].includes(formatVersion)) throw new Error("Неизвестный формат резервной копии.");
+      if (formatVersion >= 2 && (!Array.isArray(manifest.attachments) ||
+        JSON.stringify(actual) !== JSON.stringify(manifest.attachments))) {
+        throw new Error("Контрольные суммы или состав вложений резервной копии не совпадают.");
+      }
+      return { manifest, databasePath, uploadsPath, directory: resolved, materialized: materialized !== resolved ? materialized : null,
+        attachmentIntegrity: formatVersion >= 2 ? "sha256" : "legacy-size-only", attachmentCount: actual.length };
+    } catch (error) {
       if (materialized !== resolved) await fs.rm(materialized, { recursive: true, force: true });
-      throw new Error(`Резервная копия повреждена: ${check.details}`);
+      throw error;
     }
-    if (!(await exists(path.join(materialized, "uploads")))) {
-      if (materialized !== resolved) await fs.rm(materialized, { recursive: true, force: true });
-      throw new Error("В резервной копии отсутствует папка uploads.");
-    }
-    return { manifest, databasePath, uploadsPath: path.join(materialized, "uploads"), directory: resolved, materialized: materialized !== resolved ? materialized : null };
   }
 
   async verifyBackup(directory, options = {}) {
@@ -314,6 +371,8 @@ class MaintenanceService {
         encrypted: Boolean(backup.manifest.encrypted),
         databaseIntegrity: "ok",
         uploadsPresent: true,
+        attachmentIntegrity: backup.attachmentIntegrity,
+        attachmentCount: backup.attachmentCount,
         verifiedAt: new Date().toISOString(),
       };
     } finally {
@@ -324,7 +383,7 @@ class MaintenanceService {
   async restoreBackup(directory, options = {}) {
     if (!options.locked) return this.withFileLock(() => this.restoreBackup(directory, { locked: true, passphrase: options.passphrase }));
     const backup = await this.validateBackup(directory, { passphrase: options.passphrase });
-    await this.createBackup({ automatic: false, reason: "pre-restore" }, { locked: true });
+    await this.createBackup({ automatic: false, reason: "pre-restore" }, { locked: true, allowIncompletePreRestore: true });
     const stamp = Date.now();
     const stagedUploads = path.join(this.dataDir, `.uploads-restore-${stamp}`);
     const oldUploads = path.join(this.dataDir, `.uploads-before-restore-${stamp}`);
