@@ -41,17 +41,18 @@ function messageKindLabel(message) {
   return "Новое сообщение";
 }
 
-function buildPushDelivery(state, event, subscription, serverId) {
-  const message = state.messages.find((item) => item.id === event.payload?.messageId && !item.deletedAt);
+function buildPushDelivery(state,event,subscription,serverId,repository=null,date=new Date()) {
+  const message=repository?repository.findById(event.payload?.messageId):state.messages.find(item=>item.id===event.payload?.messageId);
   const conversation = findConversation(state, event.conversationId || message?.conversationId);
   const recipientId = subscription.user_id;
-  if (!message || !conversation || message.senderId === recipientId || message.pendingApproval) return null;
+  if(!message || message.deletedAt || !conversation || conversation.id!==message.conversationId || message.senderId===recipientId || message.pendingApproval || subscription.revoked_at) return null;
+  if(conversation.type==="dm" && state.blocks?.some(row=>(row.blockerId===message.senderId && row.blockedId===recipientId)||(row.blockerId===recipientId && row.blockedId===message.senderId))) return null;
   if (!canAccessConversation(state, conversation, recipientId)) return null;
 
-  const reply = message.replyToId ? state.messages.find((item) => item.id === message.replyToId) : null;
+  const reply=message.replyToId?(repository?repository.findById(message.replyToId):state.messages.find(item=>item.id===message.replyToId)):null;
   const mention = Array.isArray(message.mentions) && message.mentions.includes(recipientId);
   const replied = reply?.senderId === recipientId;
-  if (!notificationAllowed(state, recipientId, conversation.id, { mention, reply: replied, silent: Boolean(message.silent) })) return null;
+  if (!notificationAllowed(state, recipientId, conversation.id, { mention, reply: replied, silent: Boolean(message.silent),date })) return null;
 
   const sender = findUser(state, message.senderId);
   const senderName = String(sender?.displayName || "Пользователь").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 64) || "Пользователь";
@@ -114,27 +115,30 @@ function createMobilePushService({
   let lastDispatchAt = null;
   let lastErrorCode = null;
 
-  function recordFor(state, eventId) {
-    state.meta.mobilePushDispatch ||= {};
-    state.meta.mobilePushDispatch[eventId] ||= { createdAt: clock().toISOString(), subscriptions: {}, completedAt: null };
-    return state.meta.mobilePushDispatch[eventId];
+  function mutateDispatch(callback){
+    return store.mutateMeta?store.mutateMeta(callback):store.mutate(state=>callback(state.meta,state.events));
+  }
+  function recordFor(meta,eventId) {
+    meta.mobilePushDispatch||={};
+    meta.mobilePushDispatch[eventId]||={createdAt:clock().toISOString(),subscriptions:{},completedAt:null};
+    return meta.mobilePushDispatch[eventId];
   }
 
   async function saveOutcome(eventId, subscriptionId, outcome) {
-    await store.mutate((state) => {
-      const event = state.events.find((item) => item.id === eventId);
+    await mutateDispatch((meta,events) => {
+      const event = events.find((item) => item.id === eventId);
       if (!event) return;
-      const record = recordFor(state, eventId);
+      const record = recordFor(meta,eventId);
       record.subscriptions[subscriptionId] = { ...record.subscriptions[subscriptionId], ...outcome };
       record.updatedAt = clock().toISOString();
     });
   }
 
   async function completeEvent(eventId) {
-    await store.mutate((state) => {
-      const event = state.events.find((item) => item.id === eventId);
+    await mutateDispatch((meta,events) => {
+      const event = events.find((item) => item.id === eventId);
       if (!event) return;
-      const record = recordFor(state, eventId);
+      const record = recordFor(meta,eventId);
       record.completedAt ||= clock().toISOString();
       record.updatedAt = record.completedAt;
     });
@@ -163,14 +167,13 @@ function createMobilePushService({
   }
 
   async function deliverEvent(snapshot, event) {
-    const message = snapshot.messages.find((item) => item.id === event.payload?.messageId);
+    const message=store.messages?store.messages.findById(event.payload?.messageId):snapshot.messages.find(item=>item.id===event.payload?.messageId);
     const conversation = findConversation(snapshot, event.conversationId || message?.conversationId);
     if (!message || !conversation || message.deletedAt || message.pendingApproval || message.silent) {
       await completeEvent(event.id);
       return;
     }
 
-    const record = snapshot.meta.mobilePushDispatch?.[event.id];
     const recipients = participantIds(snapshot, conversation).filter((userId) => userId !== message.senderId && canAccessConversation(snapshot, conversation, userId));
     const subscriptions = recipients.flatMap((userId) => store.db.prepare(
       "SELECT * FROM mobile_push_subscriptions WHERE user_id=? AND server_id=? AND revoked_at IS NULL ORDER BY updated_at DESC",
@@ -183,13 +186,21 @@ function createMobilePushService({
 
     let pending = false;
     for (const subscription of subscriptions) {
-      const previous = record?.subscriptions?.[subscription.id];
+      const freshState=store.read();
+      const previous=freshState.meta.mobilePushDispatch?.[event.id]?.subscriptions?.[subscription.id];
+      // A prior delivery may have awaited the provider while the next device
+      // was revoked or its preview/notification policy changed.
+      const current=store.db.prepare("SELECT * FROM mobile_push_subscriptions WHERE user_id=? AND server_id=? AND revoked_at IS NULL ORDER BY updated_at DESC").all(subscription.user_id,serverId).find(row=>row.id===subscription.id);
+      if(!current){
+        await saveOutcome(event.id,subscription.id,{status:"revoked",completedAt:clock().toISOString(),lastErrorCode:null});
+        continue;
+      }
       if (["delivered", "permanent", "revoked", "suppressed"].includes(previous?.status)) continue;
       if (previous?.nextAttemptAt && Date.parse(previous.nextAttemptAt) > clock().getTime()) {
         pending = true;
         continue;
       }
-      const delivery = buildPushDelivery(snapshot, event, subscription, serverId);
+      const delivery=buildPushDelivery(freshState,event,current,serverId,store.messages??null,clock());
       if (!delivery) {
         await saveOutcome(event.id, subscription.id, { status: "suppressed", attempts: Number(previous?.attempts || 0), completedAt: clock().toISOString(), lastErrorCode: null });
         continue;
@@ -197,7 +208,7 @@ function createMobilePushService({
 
       const attempts = Number(previous?.attempts || 0) + 1;
       try {
-        delivery.token = decryptSecret(subscription.token_ciphertext, tokenKey);
+        delivery.token = decryptSecret(current.token_ciphertext, tokenKey);
         await transport.send(delivery);
         deliveredCount += 1;
         lastDispatchAt = clock().toISOString();
@@ -233,10 +244,10 @@ function createMobilePushService({
   }
 
   async function pruneDispatchRecords() {
-    await store.mutate((state) => {
-      const records = state.meta.mobilePushDispatch;
+    await mutateDispatch((meta,events) => {
+      const records = meta.mobilePushDispatch;
       if (!records || typeof records !== "object") return;
-      const retained = new Set(state.events.map((event) => event.id));
+      const retained = new Set(events.map((event) => event.id));
       for (const eventId of Object.keys(records)) if (!retained.has(eventId)) delete records[eventId];
     });
   }
@@ -280,10 +291,10 @@ function createMobilePushService({
     if (closed) throw new Error("Mobile push service is closed.");
     if (started) return status();
     if (!tokenKey || !transport.configured) return status();
-    const activatedAt = await store.mutate((state) => {
-      state.meta.mobilePushActivatedAt ||= clock().toISOString();
-      state.meta.mobilePushDispatch ||= {};
-      return state.meta.mobilePushActivatedAt;
+    const activatedAt=await mutateDispatch(meta=>{
+      meta.mobilePushActivatedAt||=clock().toISOString();
+      meta.mobilePushDispatch||={};
+      return meta.mobilePushActivatedAt;
     });
     activationAt = Date.parse(activatedAt);
     if (!Number.isFinite(activationAt)) activationAt = clock().getTime();

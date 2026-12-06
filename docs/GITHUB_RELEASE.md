@@ -1,6 +1,6 @@
 # GitHub Release и обновления Nexora 3.6.0
 
-> Текущий кандидат исходников: **3.6.1 — Core Hardening** ([изменения](releases/3.6.1/RELEASE_NOTES.md)). Материалы Connect 3.6.0 ниже описывают предыдущую базу; подписанный выпуск не подтверждён.
+> Текущий кандидат исходников: **3.6.2 — Scalability & Core Reliability** ([изменения](releases/3.6.2/RELEASE_NOTES.md)). Материалы Connect 3.6.0 и Core Hardening 3.6.1 описывают предыдущие базы; подписанный выпуск не подтверждён.
 
 ## 1. Repository controls
 

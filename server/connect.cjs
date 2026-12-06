@@ -240,7 +240,7 @@ async function mountConnect({
 
   function visibleReadCount(state, serialized, viewerId) {
     if (!serialized?.id || serialized.sender?.id !== viewerId) return 0;
-    const raw = state.messages.find((item) => item.id === serialized.id);
+    const raw = store.messages.findById(serialized.id);
     if (!raw || raw.senderId !== viewerId) return 0;
     return state.reads.filter((read) => {
       if (read.conversationId !== raw.conversationId || read.userId === raw.senderId || Date.parse(read.lastReadAt) < Date.parse(raw.createdAt)) return false;

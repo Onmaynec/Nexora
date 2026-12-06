@@ -1,6 +1,6 @@
 # Архитектура Nexora 3.6.0 Connect
 
-> Текущий кандидат исходников: **3.6.1 — Core Hardening** ([изменения](releases/3.6.1/RELEASE_NOTES.md)). Материалы Connect 3.6.0 ниже описывают предыдущую базу; подписанный выпуск не подтверждён.
+> Текущий кандидат исходников: **3.6.2 — Scalability & Core Reliability** ([изменения](releases/3.6.2/RELEASE_NOTES.md)). Материалы Connect 3.6.0 и Core Hardening 3.6.1 описывают предыдущие базы; подписанный выпуск не подтверждён.
 
 ## Scope and release state
 
@@ -298,3 +298,11 @@ The candidate evidence intentionally prevents this workflow from publishing unti
 - Production call quality and NAT traversal require an operator-controlled TURN deployment.
 - Windows↔Android/PWA and Android↔PWA acceptance requires physical/installed environments and cannot be inferred from source CI.
 - Signed stable publication remains blocked until external evidence files are completed factually.
+
+## Границы хранения в 3.6.2
+
+- `server/message-repository.cjs` — SQLite-запросы и атомарная запись сообщения/уведомлений/события; авторизация в вызывающем сервисе.
+- `server/message-service.cjs` — авторизация отправки, идемпотентность, reply/quote, ограничения комнаты.
+- `server/history-routes.cjs` — HTTP-авторизация и сериализация истории, keyset и anchor pagination.
+- `server/state-draft.cjs` — изолированный ленивый черновик legacy-мутаций. Точечные операции и legacy-мутации используют одну очередь store.
+- Существующая проекция в памяти сохранена для совместимости; это промежуточный этап, не полное устранение зависимости от объёма истории.

@@ -6,6 +6,8 @@ const path = require("node:path");
 const { EventEmitter } = require("node:events");
 const { DatabaseSync, backup } = require("node:sqlite");
 const { Worker } = require("node:worker_threads");
+const { MessageRepository, transaction, writeMeta } = require("./message-repository.cjs");
+const { createStateDraft,HEAVY_COLLECTIONS }=require("./state-draft.cjs");
 const INTEGRITY_MAX_AGE_MS = 70 * 60_000;
 
 const SCHEMA_VERSION = 6;
@@ -175,7 +177,7 @@ function normalizeState(value) {
   }));
   normalized.meta.lastEventSequence = Math.max(
     Number(normalized.meta.lastEventSequence) || 0,
-    ...normalized.events.map((event) => Number(event.sequence) || 0),
+    normalized.events.reduce((max,event) => Math.max(max,Number(event.sequence)||0),0),
   );
   return normalized;
 }
@@ -203,6 +205,8 @@ class SqliteStore extends EventEmitter {
     this.integrityResult = null;
     this.integrityJob = null;
     this.databaseGeneration = 0;
+    this.messages = new MessageRepository(this);
+    this.messageCountCache = null;
   }
 
   open() {
@@ -336,6 +340,12 @@ class SqliteStore extends EventEmitter {
         ON messages(conversation_id, created_at);
       CREATE INDEX IF NOT EXISTS messages_history_cursor
         ON messages(conversation_id, created_at, id);
+      CREATE INDEX IF NOT EXISTS messages_sender_history
+        ON messages(conversation_id,sender_id,created_at,id);
+      CREATE INDEX IF NOT EXISTS messages_pinned_history
+        ON messages(conversation_id,json_extract(data,'$.pinnedAt'))
+        WHERE json_extract(data,'$.pinnedAt') IS NOT NULL AND json_extract(data,'$.deletedAt') IS NULL;
+      CREATE INDEX IF NOT EXISTS messages_file_lookup ON messages(json_extract(data,'$.fileId'));
       CREATE INDEX IF NOT EXISTS messages_text_search
         ON messages(text COLLATE NOCASE);
       CREATE TABLE IF NOT EXISTS reactions (
@@ -493,8 +503,8 @@ class SqliteStore extends EventEmitter {
       INSERT INTO messages_fts(message_id, conversation_id, text)
       SELECT messages.id, messages.conversation_id, messages.text
       FROM messages
-      WHERE NOT EXISTS (
-        SELECT 1 FROM messages_fts WHERE messages_fts.message_id = messages.id
+      WHERE messages.id NOT IN (
+        SELECT message_id FROM messages_fts WHERE message_id IS NOT NULL
       );
     `);
   }
@@ -548,7 +558,12 @@ class SqliteStore extends EventEmitter {
   }
 
   loadRows(table) {
-    return this.db.prepare(`SELECT data FROM ${table}`).all().map((row) => parsed(row.data)).filter(Boolean);
+    const records=[];
+    for (const row of this.db.prepare(`SELECT data FROM ${table}`).iterate()) {
+      const record=parsed(row.data);
+      if(record) records.push(record);
+    }
+    return records;
   }
 
   loadState() {
@@ -558,6 +573,7 @@ class SqliteStore extends EventEmitter {
       collection,
       this.db.prepare("SELECT data FROM v3_entities WHERE collection = ? ORDER BY created_at, id").all(collection).map((row) => parsed(row.data)).filter(Boolean),
     ]));
+    v3.events.sort((a,b)=>Number(a.sequence)-Number(b.sequence));
     return normalizeState({
       meta,
       settings,
@@ -764,6 +780,7 @@ class SqliteStore extends EventEmitter {
     }
     const write = () => {
       for (const [collection, definition] of Object.entries(definitions)) {
+        if(previous[collection]===state[collection]) continue;
         const before = new Map(previous[collection].map((item) => [definition.key(item), item]));
         const after = new Map(state[collection].map((item) => [definition.key(item), item]));
         const remove = this.db.prepare(definition.remove);
@@ -791,6 +808,7 @@ class SqliteStore extends EventEmitter {
       try { this.db.exec("ROLLBACK"); } catch {}
       throw error;
     }
+    if(this.state.messages!==state.messages) this.messageCountCache=null;
     this.state = state;
   }
 
@@ -798,20 +816,81 @@ class SqliteStore extends EventEmitter {
     return selector(this.state);
   }
 
-  readHistoryPage(conversationId, { viewerId, canReview, before, beforeId, limit }) {
-    const params = [conversationId, canReview ? 1 : 0, viewerId];
-    let cursor = "";
-    if (Number.isFinite(before)) {
-      const timestamp = new Date(before).toISOString();
-      cursor = beforeId == null ? " AND created_at < ?" : " AND (created_at,id) < (?,?)";
-      params.push(timestamp);
-      if (beforeId != null) params.push(beforeId);
+  readHistoryPage(conversationId, options) {
+    return this.messages.readPage(conversationId, options);
+  }
+
+  // Serialize narrow transactions with legacy mutations and restore. The
+  // callback is synchronous: committed SQL and the projection cannot diverge
+  // between awaits.
+  runSerialized(operation) {
+    if (this.restoring) return Promise.reject(Object.assign(new Error("SERVER_RESTORING"), { status: 503 }));
+    const result=this.queue.catch(()=>{}).then(operation);
+    this.queue=result.catch(()=>{});
+    return result;
+  }
+
+  recordMessageAppend(message) {
+    const rows=this.state.messages;
+    const cached=this.messageCountCache;
+    if(cached?.rows===rows && cached.length===rows.length) {
+      cached.length++;
+      if(!message.deletedAt) cached.count++;
     }
-    const rows = this.db.prepare(`SELECT data FROM messages
-      WHERE conversation_id=? AND (?=1 OR COALESCE(json_extract(data,'$.pendingApproval'),0)=0 OR sender_id=?)
-      ${cursor} ORDER BY created_at DESC,id DESC LIMIT ?`).all(...params, limit + 1);
-    const hasMore = rows.length > limit;
-    return { messages: rows.slice(0, limit).reverse().map((row) => JSON.parse(row.data)), hasMore };
+    rows.push(message);
+  }
+
+  activeMessageCount() {
+    const rows=this.state.messages;
+    const cached=this.messageCountCache;
+    if(cached?.rows===rows && cached.length===rows.length) return cached.count;
+    const count=rows.reduce((total,row)=>total+Number(!row.deletedAt),0);
+    this.messageCountCache={rows,length:rows.length,count};
+    return count;
+  }
+
+  touchSession(sessionId, userId, lastSeenAt, authorize) {
+    return this.runSerialized(()=>{
+      const state=this.state;
+      authorize?.(state);
+      const index=state.sessions.findIndex(row=>row.id===sessionId && row.userId===userId);
+      if(index<0) return false;
+      const next={...state.sessions[index],lastSeenAt};
+      transaction(this.db,()=>this.db.prepare("UPDATE sessions SET data=? WHERE id=?").run(JSON.stringify(next),sessionId));
+      state.sessions[index]=next;
+      this.emit("changed");
+      return true;
+    });
+  }
+
+  markConversationRead(conversationId,userId,lastReadAt,authorize) {
+    return this.runSerialized(()=>{
+      const state=this.state;
+      authorize(state);
+      const index=state.reads.findIndex(row=>row.conversationId===conversationId && row.userId===userId);
+      const previous=index<0?null:state.reads[index];
+      const next={...previous,conversationId,userId,lastReadAt:previous && previous.lastReadAt>lastReadAt?previous.lastReadAt:lastReadAt};
+      transaction(this.db,()=>this.db.prepare(`INSERT INTO reads(conversation_id,user_id,last_read_at,data) VALUES(?,?,?,?)
+        ON CONFLICT(conversation_id,user_id) DO UPDATE SET last_read_at=excluded.last_read_at,data=excluded.data`)
+        .run(conversationId,userId,next.lastReadAt,JSON.stringify(next)));
+      if(index<0) state.reads.push(next); else state.reads[index]=next;
+      this.emit("changed");
+      return next.lastReadAt;
+    });
+  }
+
+  mutateMeta(mutator) {
+    return this.runSerialized(()=>{
+      const state=this.state;
+      const meta=structuredClone(state.meta);
+      const result=mutator(meta,state.events);
+      if(result && typeof result.then==="function") throw new Error("Metadata mutator must be synchronous");
+      const response=result==null?result:structuredClone(result);
+      transaction(this.db,()=>writeMeta(this.db,meta));
+      state.meta=meta;
+      this.emit("changed");
+      return response;
+    });
   }
 
   searchMessageIds(query, { conversationId = null, limit = 120 } = {}) {
@@ -834,8 +913,13 @@ class SqliteStore extends EventEmitter {
     const operation = this.queue
       .catch(() => {})
       .then(async () => {
-        const draft = structuredClone(this.state);
-        const result = await mutator(draft);
+        const transactionDraft=createStateDraft(this.state);
+        const draft=transactionDraft.draft;
+        const result=await mutator(draft);
+        // beforeCommit may inspect or edit any draft collection. Keep the
+        // old isolation semantics for this less common extension point.
+        if(beforeCommit) for(const key of HEAVY_COLLECTIONS) void draft[key];
+        transactionDraft.finish();
         this.persistState(draft, beforeCommit ? (db) => beforeCommit(db, draft, result) : null);
         this.emit("changed");
         return result == null ? result : structuredClone(result);
@@ -1025,7 +1109,7 @@ class SqliteStore extends EventEmitter {
       users: state.users.filter((user) => !user.disabledAt).length,
       disabledUsers: state.users.filter((user) => user.disabledAt).length,
       rooms: state.rooms.length,
-      messages: state.messages.filter((message) => !message.deletedAt).length,
+      messages: this.activeMessageCount(),
       files: state.files.filter((file) => !file.deletedAt && file.kind !== "avatar").length,
       bytes,
       databaseBytes,

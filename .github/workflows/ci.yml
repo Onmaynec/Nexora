@@ -140,6 +140,22 @@ jobs:
         if: steps.security.outcome == 'failure'
         run: exit 1
 
+  scalability-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.16.0
+          cache: npm
+      - run: npm ci
+      - name: Run 100k message HTTP and reconnect benchmark
+        env:
+          NEXORA_SCALE_MESSAGES: "100000"
+          NEXORA_SCALE_SECONDS: "10"
+        run: npm run test:scalability
+
   schema10-soak:
     runs-on: ubuntu-latest
     timeout-minutes: 10

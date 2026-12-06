@@ -100,9 +100,9 @@ test("release consistency gate rejects a stale current Security Policy version",
   withFixture((fixture) => {
     const policy = path.join(fixture, "SECURITY.md");
     const before = fs.readFileSync(policy, "utf8");
-    const marker = `| \`${version}\` | Core Hardening implementation candidate`;
+    const marker = `| \`${version}\` | Scalability & Core Reliability implementation candidate`;
     assert.ok(before.includes(marker), "current Security Policy marker must exist before mutation");
-    fs.writeFileSync(policy, before.replace(marker, "| `0.0.0` | Core Hardening implementation candidate"));
+    fs.writeFileSync(policy, before.replace(marker, "| `0.0.0` | Scalability & Core Reliability implementation candidate"));
     assert.throws(() => checkReleaseConsistency(fixture), /SECURITY\.md supported version/);
   });
 });

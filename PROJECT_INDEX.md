@@ -4,15 +4,15 @@
 
 | Параметр | Значение |
 |---|---|
-| Repository version | `3.6.1` |
+| Repository version | `3.6.2` |
 | Classification | Implementation candidate — Connect |
-| Publication | Implementation candidate; `v3.5.0` опубликована unsigned, а 3.6.1 блокируется signing, independent review и platform acceptance |
+| Publication | Implementation candidate; `v3.5.0` опубликована unsigned, а 3.6.2 блокируется signing, independent review и platform acceptance |
 | Signed production baseline | `3.1.2` |
 | Application API | v3 |
 | Legacy Trust/MLS API | retired; write paths return `410/LEGACY_READ_ONLY` |
 | Local Server database | SQLite schema 10 over schema 9, legacy schema 8 read-only |
 
-Исходная база Core Hardening 3.6.1 — Connect Stabilization из main; последний опубликованный дистрибутив остаётся 3.5.0. Слияние исходников не означает подписанный выпуск.
+Исходная база Scalability & Core Reliability 3.6.2 — Core Hardening 3.6.1 из main; последний опубликованный дистрибутив остаётся 3.5.0. Слияние исходников не означает подписанный выпуск.
 
 ## Entry points
 
@@ -130,9 +130,9 @@ Mutating browser requests require authentication, Origin/CSRF, resource scope, p
 | `gradle -p android :app:assembleDebug --no-daemon` | Android source build |
 | `npm run release:windows:signed` | signed Windows build after external prerequisites are configured |
 
-## Release blockers — Nexora 3.6.1
+## Release blockers — Nexora 3.6.2
 
-Ветка остаётся implementation candidate. Нельзя публиковать `v3.6.1`, считать её signed stable или включать updater metadata до закрытия каждого пункта [verification](docs/releases/3.6.1/RELEASE_VERIFICATION.md):
+Ветка остаётся implementation candidate. Нельзя публиковать `v3.6.2`, считать её signed stable или включать updater metadata до закрытия каждого пункта [verification](docs/releases/3.6.2/RELEASE_VERIFICATION.md):
 
 1. Успешные exact-head source checks, включая Android build, security audit, integration и soak.
 2. Независимый security review без незакрытых high/critical findings.
