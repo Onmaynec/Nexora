@@ -1,6 +1,10 @@
-# Nexora 3.6.0 — Connect
+# Nexora 3.6.0 — Connect Stabilization
 
 > Status: implementation candidate. This document does not authorize stable publication. The signed release remains blocked until every item in the verification record and external evidence ledger is complete.
+
+## Стабилизация после технического аудита
+
+[Изменения, критерии приёмки и оставшиеся риски](STABILIZATION.md). Исходники остаются кандидатом, версия приложения и протокол не меняются.
 
 ## User result
 

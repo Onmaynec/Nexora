@@ -2,18 +2,15 @@
 
 Release documentation is grouped by version under this directory. The canonical chronological history remains [`CHANGELOG.md`](../../CHANGELOG.md); immutable publication evidence remains under [`release-evidence/`](../../release-evidence/).
 
-## Current release candidate candidate
+## Текущая версия исходников и архив
 
-| Version | Notes | Verification | Security review | Evidence |
-|---|---|---|---|---|
-| `3.4.0` | [Release notes](3.4.0/RELEASE_NOTES.md) | [Release verification](3.4.0/RELEASE_VERIFICATION.md) | [`release-evidence/current.json`](../../release-evidence/current.json) |
-| `3.3.4` | [Release notes](3.3.4/RELEASE_NOTES.md) | [Release verification](3.3.4/RELEASE_VERIFICATION.md) | historical prerequisite evidence |
-
-## Previous published release
-
-| Version | Notes | Verification |
-|---|---|---|
-| `3.3.3` | [Release notes](3.3.3/RELEASE_NOTES.md) | [Release verification](3.3.3/RELEASE_VERIFICATION.md) |
+| Версия | Заметки | Приёмка | Статус |
+|---|---|---|---|
+| `3.6.0` | [Connect Stabilization](3.6.0/STABILIZATION.md), [Release notes](3.6.0/RELEASE_NOTES.md) | [Verification](3.6.0/RELEASE_VERIFICATION.md) | [Кандидат, публикация заблокирована](../../release-evidence/current.json) |
+| `3.5.0` | [Release notes](3.5.0/RELEASE_NOTES.md) | [Verification](3.5.0/RELEASE_VERIFICATION.md) | Неподписанная ручная публикация |
+| `3.4.0` | [Release notes](3.4.0/RELEASE_NOTES.md) | [Verification](3.4.0/RELEASE_VERIFICATION.md) | Исторические исходники |
+| `3.3.4` | [Release notes](3.3.4/RELEASE_NOTES.md) | [Verification](3.3.4/RELEASE_VERIFICATION.md) | Архив |
+| `3.3.3` | [Release notes](3.3.3/RELEASE_NOTES.md) | [Verification](3.3.3/RELEASE_VERIFICATION.md) | Архив |
 
 ## Repository rules
 

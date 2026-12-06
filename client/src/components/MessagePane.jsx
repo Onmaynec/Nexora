@@ -205,6 +205,7 @@ export default function MessagePane({ conversation, conversations, initialDraft 
   const [messages, setMessages] = useState([]);
   const [loading, setLoading] = useState(true);
   const [hasMore, setHasMore] = useState(false);
+  const [historyCursor, setHistoryCursor] = useState(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [text, setText] = useState(() => localStorage.getItem(draftKey) ?? initialDraft);
   const [replyingTo, setReplyingTo] = useState(null);
@@ -279,6 +280,7 @@ export default function MessagePane({ conversation, conversations, initialDraft 
       setMessages(result.messages);
       cacheMessages(me.id, conversation.id, result.messages).catch(() => {});
       setHasMore(result.hasMore);
+      setHistoryCursor(result.nextCursor || (result.hasMore && result.messages[0] ? { createdAt: result.messages[0].createdAt, id: result.messages[0].id } : null));
       scrollToBottom("auto");
       if (shouldMarkRead) markRead();
     } catch (error) {
@@ -286,6 +288,7 @@ export default function MessagePane({ conversation, conversations, initialDraft 
       if (cached.length) {
         setMessages(cached);
         setHasMore(false);
+        setHistoryCursor(null);
       } else showToast(error.message, "error");
     } finally {
       setLoading(false);
@@ -348,12 +351,13 @@ export default function MessagePane({ conversation, conversations, initialDraft 
   }, [conversation.id, loadMessages, markRead, me.id, scrollToBottom, socket]);
 
   async function loadEarlier() {
-    if (!messages.length) return;
+    if (!historyCursor || loadingMore) return;
     setLoadingMore(true);
     try {
-      const result = await api(`/api/conversations/${conversation.id}/messages?before=${encodeURIComponent(messages[0].createdAt)}`);
-      setMessages((current) => [...result.messages, ...current]);
+      const result = await api(`/api/conversations/${conversation.id}/messages?before=${encodeURIComponent(historyCursor.createdAt)}&beforeId=${encodeURIComponent(historyCursor.id)}`);
+      setMessages((current) => [...result.messages.filter((message) => !current.some((item) => item.id === message.id)), ...current]);
       setHasMore(result.hasMore);
+      setHistoryCursor(result.nextCursor || (result.hasMore && result.messages[0] ? { createdAt: result.messages[0].createdAt, id: result.messages[0].id } : null));
     } catch (error) {
       showToast(error.message, "error");
     } finally {
@@ -368,6 +372,7 @@ export default function MessagePane({ conversation, conversations, initialDraft 
         const result = await api(`/api/conversations/${conversation.id}/messages?around=${encodeURIComponent(messageId)}`);
         setMessages(result.messages);
         setHasMore(result.hasMore);
+        setHistoryCursor(result.nextCursor || (result.hasMore && result.messages[0] ? { createdAt: result.messages[0].createdAt, id: result.messages[0].id } : null));
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         element = document.getElementById(`message-${messageId}`);
       } catch (error) {
@@ -650,7 +655,7 @@ export default function MessagePane({ conversation, conversations, initialDraft 
   const titleOnline = conversation.type === "dm" && onlineUserIds.has(conversation.peer?.id);
   const typingNames = [...typingUsers.values()];
   const pending = outbox.filter((entry) => entry.conversationId === conversation.id && !messages.some((message) => message.clientId === entry.id)).map((entry) => pendingMessage(entry, me));
-  const displayMessages = useMemo(() => [...messages, ...pending].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)), [messages, pending]);
+  const displayMessages = useMemo(() => [...messages, ...pending].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)), [messages, pending]);
   const cannotPost = conversation.type === "room" && (conversation.permissions?.readOnly || conversation.permissions?.announcementOnly) && !conversation.permissions?.canBypassPosting;
   const slowMode = conversation.type === "room" ? Number(conversation.permissions?.slowModeSeconds || 0) : 0;
 

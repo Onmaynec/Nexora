@@ -110,7 +110,7 @@ Confirm:
 
 ## 6. Merge contract
 
-PR #110 targets `main` from `release/3.6.0-connect`.
+Предыдущий PR #110 и ветка `release/3.6.0-connect` — исторические записи. Стабилизация ведётся PR из `release/3.6.0-stabilization` в `main`, без запуска подписанной публикации.
 
 Before merge:
 

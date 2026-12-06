@@ -37,6 +37,8 @@ update("android/app/build.gradle.kts", (source) => source
 update("client/src/api.js", (source) => source
   .replace(/export const CLIENT_VERSION = "[^"]+";/, `export const CLIENT_VERSION = "${version}";`));
 
+update("client/public/sw.js", (source) => source.replace(/const CACHE = "nexora-shell-v[^"]+";/, `const CACHE = "nexora-shell-v${version}";`));
+
 update("website/app.js", (source) => source
   .replace(/const FALLBACK_VERSION = "[^"]+";/, `const FALLBACK_VERSION = "${version}";`));
 

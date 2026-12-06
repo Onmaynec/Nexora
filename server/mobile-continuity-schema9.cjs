@@ -161,8 +161,8 @@ async function upgradeStoreToSchema9(store, options = {}) {
   if (store.__nexoraSchema9Patched) return migration;
 
   const originalPersistState = store.persistState.bind(store);
-  store.persistState = function persistStateSchema9(nextState) {
-    const result = originalPersistState(nextState);
+  store.persistState = function persistStateSchema9(nextState, transactionWork) {
+    const result = originalPersistState(nextState, transactionWork);
     enforceSchemaVersion(this);
     return result;
   };

@@ -582,7 +582,7 @@ class SqliteStore extends EventEmitter {
     });
   }
 
-  persistState(nextState = this.state) {
+  persistState(nextState = this.state, transactionWork = null) {
     const state = normalizeState(nextState);
     const previous = normalizeState(this.state);
     const definitions = {
@@ -776,6 +776,7 @@ class SqliteStore extends EventEmitter {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       write();
+      if (transactionWork) transactionWork(this.db);
       this.db.exec("COMMIT");
     } catch (error) {
       try { this.db.exec("ROLLBACK"); } catch {}
@@ -803,13 +804,13 @@ class SqliteStore extends EventEmitter {
     }
   }
 
-  mutate(mutator) {
+  mutate(mutator, { beforeCommit = null } = {}) {
     const operation = this.queue
       .catch(() => {})
       .then(async () => {
         const draft = structuredClone(this.state);
         const result = await mutator(draft);
-        this.persistState(draft);
+        this.persistState(draft, beforeCommit ? (db) => beforeCommit(db, draft, result) : null);
         this.emit("changed");
         return result == null ? result : structuredClone(result);
       });

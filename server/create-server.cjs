@@ -368,6 +368,20 @@ async function createNexoraServer(options = {}) {
     };
   }
 
+  function socketAccessError(state, userId, sessionId, mutates = true) {
+    const user = findUser(state, userId);
+    const session = state.sessions.find((item) => item.id === sessionId && item.userId === userId && Date.parse(item.expiresAt) > Date.now());
+    if (!user || !session) return { code: "AUTH_REQUIRED", message: "Сессия истекла или отозвана." };
+    if (user.mustChangePassword) return { code: "PASSWORD_CHANGE_REQUIRED", message: "Необходимо изменить временный пароль." };
+    if (mutates && state.settings.emergencyReadOnly) return { code: "SERVER_READ_ONLY", message: "Сервер временно работает только для чтения." };
+    return null;
+  }
+
+  function assertSocketAccess(state, userId, sessionId) {
+    const failure = socketAccessError(state, userId, sessionId);
+    if (failure) throw Object.assign(new Error(failure.message), { code: failure.code });
+  }
+
   function roomPostingError(state, conversation, userId, kind = "text") {
     if (state.settings.emergencyReadOnly) return { code: "SERVER_READ_ONLY", message: "Сервер временно работает только для чтения." };
     if (conversation?.type !== "room") return null;
@@ -411,7 +425,7 @@ async function createNexoraServer(options = {}) {
     return mode === "all" || (mode === "mentions" && mentioned);
   }
 
-  async function createTextMessage({ senderId, conversationId, text: rawText, replyToId = null, clientId = null, silent = false, threadRootId = null }) {
+  async function createTextMessage({ senderId, conversationId, text: rawText, replyToId = null, clientId = null, silent = false, threadRootId = null, sessionId = null }) {
     const normalizedConversationId = cleanLine(conversationId, 64);
     if (conversationUsesMls(normalizedConversationId)) {
       throw Object.assign(new Error("Legacy secure history доступна только для чтения."), { code: "LEGACY_READ_ONLY", status: 410 });
@@ -420,6 +434,7 @@ async function createNexoraServer(options = {}) {
     if (!text) throw Object.assign(new Error("Сообщение пустое."), { code: "MESSAGE_EMPTY" });
     const safeClientId = /^[a-zA-Z0-9_-]{8,80}$/.test(String(clientId ?? "")) ? String(clientId) : null;
     const result = await store.mutate((state) => {
+      if (sessionId) assertSocketAccess(state, senderId, sessionId);
       const sender = findUser(state, senderId);
       const conversation = findConversation(state, normalizedConversationId);
       if (!sender || !canAccessConversation(state, conversation, senderId)) throw Object.assign(new Error("Чат недоступен."), { code: "FORBIDDEN" });
@@ -645,6 +660,7 @@ async function createNexoraServer(options = {}) {
   });
 
   app.post("/api/auth/register", async (request, response) => {
+    if (store.read((state) => state.settings.emergencyReadOnly)) return apiError(response, 503, "Сервер временно работает только для чтения.", "SERVER_READ_ONLY");
     if (!(await consumePersistentRateLimit(`register:${request.ip}`, 8, 60 * 60 * 1000))) {
       return apiError(response, 429, "Слишком много регистраций с этого адреса.", "RATE_LIMITED");
     }
@@ -664,6 +680,7 @@ async function createNexoraServer(options = {}) {
     let createdUser;
     try {
       createdUser = await store.mutate((state) => {
+        if (state.settings.emergencyReadOnly) throw Object.assign(new Error("SERVER_READ_ONLY"), { code: "SERVER_READ_ONLY" });
         if (state.users.some((user) => user.username === username)) throw Object.assign(new Error("USERNAME_EXISTS"), { code: "USERNAME_EXISTS" });
         const createdAt = nowIso();
         const user = {
@@ -741,6 +758,7 @@ async function createNexoraServer(options = {}) {
       });
     } catch (error) {
       if (error.code === "USERNAME_EXISTS") return apiError(response, 409, "Этот username уже занят.", "USERNAME_EXISTS");
+      if (error.code === "SERVER_READ_ONLY") return apiError(response, 503, "Сервер временно работает только для чтения.", "SERVER_READ_ONLY");
       throw error;
     }
 
@@ -1773,7 +1791,8 @@ async function createNexoraServer(options = {}) {
       || (conversation.type === "room" && roomPermission(state, conversation.roomId, viewerId, "room.manage_reports"));
     const allMessages = state.messages
       .filter((message) => message.conversationId === conversation.id && (!message.pendingApproval || canReview || message.senderId === viewerId))
-      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const cursorFor = (message) => message ? { createdAt: message.createdAt, id: message.id } : null;
     const aroundId = cleanLine(request.query.around, 64);
     if (aroundId) {
       const index = allMessages.findIndex((message) => message.id === aroundId);
@@ -1784,14 +1803,24 @@ async function createNexoraServer(options = {}) {
         ok: true,
         messages: allMessages.slice(start, end).map((message) => serializeMessage(state, message, viewerId)),
         hasMore: start > 0,
+        nextCursor: start > 0 ? cursorFor(allMessages[start]) : null,
         hasMoreAfter: end < allMessages.length,
         anchorId: aroundId,
       });
     }
     const before = request.query.before ? Date.parse(request.query.before) : Number.POSITIVE_INFINITY;
-    const candidates = allMessages.filter((message) => Date.parse(message.createdAt) < before);
+    const beforeId = request.query.beforeId;
+    if ((request.query.before && !Number.isFinite(before)) ||
+        (beforeId != null && (!request.query.before || typeof beforeId !== "string" || !/^[a-zA-Z0-9_-]{1,160}$/.test(beforeId)))) {
+      return apiError(response, 400, "Некорректный курсор истории.", "VALIDATION_FAILED");
+    }
+    const candidates = allMessages.filter((message) => {
+      const created = Date.parse(message.createdAt);
+      return created < before || (created === before && beforeId != null && message.id < beforeId);
+    });
     const messages = candidates.slice(-LIMITS.historyPage).map((message) => serializeMessage(state, message, viewerId));
-    response.json({ ok: true, messages, hasMore: candidates.length > messages.length, hasMoreAfter: false });
+    const hasMore = candidates.length > messages.length;
+    response.json({ ok: true, messages, hasMore, nextCursor: hasMore ? cursorFor(candidates.at(-messages.length)) : null, hasMoreAfter: false });
   });
 
   app.get("/api/search/messages", authRequired, (request, response) => {
@@ -2126,11 +2155,34 @@ async function createNexoraServer(options = {}) {
     if (!session) return next(new Error("UNAUTHORIZED"));
     socket.data.user = user;
     socket.data.sessionId = session.id;
+    // Check every incoming event, including handlers mounted by later modules.
+    // Terminating a call is allowed during read-only to release media resources.
+    socket.use((packet, proceed) => {
+      const mutates = !["typing:set", "call:end", "call:decline"].includes(packet[0]);
+      const failure = socketAccessError(store.read(), user.id, session.id, mutates);
+      if (!failure) return proceed();
+      const acknowledge = packet.at(-1);
+      if (typeof acknowledge === "function") acknowledge({ ok: false, code: failure.code, error: failure.message });
+      if (failure.code !== "SERVER_READ_ONLY") setImmediate(() => socket.disconnect(true));
+    });
     next();
   });
 
+  // Disconnect idle sessions too, so expired connections cannot receive new content.
+  const sessionSweep = setInterval(() => {
+    const state = store.read();
+    for (const socket of io.sockets.sockets.values()) {
+      if (socketAccessError(state, socket.data.user?.id, socket.data.sessionId, false)) socket.disconnect(true);
+    }
+  }, 1000);
+  sessionSweep.unref?.();
+
   io.on("connection", async (socket) => {
     const user = socket.data.user;
+    const mutateSocket = (mutator) => store.mutate((state) => {
+      assertSocketAccess(state, user.id, socket.data.sessionId);
+      return mutator(state);
+    });
     if (!onlineSockets.has(user.id)) onlineSockets.set(user.id, new Set());
     onlineSockets.get(user.id).add(socket.id);
     socket.join(userSocketRoom(user.id));
@@ -2148,6 +2200,7 @@ async function createNexoraServer(options = {}) {
       try {
         const result = await createTextMessage({
           senderId: user.id,
+          sessionId: socket.data.sessionId,
           conversationId: payload?.conversationId,
           text: payload?.text,
           replyToId: cleanLine(payload?.replyToId, 64) || null,
@@ -2186,7 +2239,15 @@ async function createNexoraServer(options = {}) {
       const sourceSender = findUser(state, source.senderId);
       const sourceFile = source.fileId ? state.files.find((file) => file.id === source.fileId && !file.deletedAt) : null;
       if (source.fileId && !sourceFile) return acknowledge({ ok: false, error: "Исходное вложение больше недоступно." });
-      const result = await store.mutate((draft) => {
+      let result;
+      try { result = await mutateSocket((draft) => {
+        const freshSource = draft.messages.find((item) => item.id === sourceId && !item.deletedAt && !item.attachmentExpiredAt);
+        const freshTarget = findConversation(draft, targetConversationId);
+        if (!freshSource || !canAccessConversation(draft, findConversation(draft, freshSource.conversationId), user.id) || !canAccessConversation(draft, freshTarget, user.id)) throw new Error("FORBIDDEN");
+        const postingError = roomPostingError(draft, freshTarget, user.id, postingKind);
+        if (postingError) throw Object.assign(new Error(postingError.message), { code: postingError.code });
+        const freshPeer = dmPeer(draft, freshTarget, user.id);
+        if (freshPeer && isBlockedEither(draft, user.id, freshPeer.id)) throw new Error("FORBIDDEN");
         const duplicateInQueue = clientId ? draft.messages.find((message) => message.senderId === user.id && message.clientId === clientId) : null;
         if (duplicateInQueue) return { message: duplicateInQueue, duplicate: true };
         const created = {
@@ -2204,7 +2265,7 @@ async function createNexoraServer(options = {}) {
         draft.messages.push(created);
         const event = appendEvent(draft, { type: "message.created", actorId: user.id, conversationId: targetConversation.id, roomId: targetConversation.roomId, payload: { messageId: created.id, forwarded: true } });
         return { message: created, duplicate: false, event };
-      });
+      }); } catch (error) { return acknowledge({ ok: false, code: error.code || "FORBIDDEN", error: "Пересылка недоступна." }); }
       const freshState = store.read();
       if (result.duplicate) return acknowledge({ ok: true, message: serializeMessage(freshState, result.message, user.id), duplicate: true });
       for (const participantId of usersForConversation(freshState, targetConversation)) {
@@ -2220,9 +2281,9 @@ async function createNexoraServer(options = {}) {
       if (!text) return acknowledge({ ok: false, error: "Сообщение пустое." });
       let result;
       try {
-        result = await store.mutate((state) => {
+        result = await mutateSocket((state) => {
           const candidate = state.messages.find((item) => item.id === payload?.messageId);
-          if (!candidate || candidate.senderId !== user.id || candidate.deletedAt || candidate.type !== "text") throw new Error("FORBIDDEN");
+          if (!candidate || !canAccessConversation(state, findConversation(state, candidate.conversationId), user.id) || candidate.senderId !== user.id || candidate.deletedAt || candidate.type !== "text") throw new Error("FORBIDDEN");
           state.messageEdits.push({ id: crypto.randomUUID(), messageId: candidate.id, editorId: user.id, previousText: candidate.text, createdAt: nowIso() });
           candidate.text = text;
           candidate.updatedAt = nowIso();
@@ -2243,10 +2304,10 @@ async function createNexoraServer(options = {}) {
       return maintenance.withFileLock(async () => {
       let result;
       try {
-        result = await store.mutate((state) => {
+        result = await mutateSocket((state) => {
           const message = state.messages.find((item) => item.id === payload?.messageId);
           const conversation = findConversation(state, message?.conversationId);
-          if (!message || message.deletedAt || (message.senderId !== user.id && !(conversation?.type === "room" && roomPermission(state, conversation.roomId, user.id, "room.delete_messages")))) throw new Error("FORBIDDEN");
+          if (!message || !canAccessConversation(state, conversation, user.id) || message.deletedAt || (message.senderId !== user.id && !(conversation?.type === "room" && roomPermission(state, conversation.roomId, user.id, "room.delete_messages")))) throw new Error("FORBIDDEN");
           message.deletedAt = nowIso();
           message.updatedAt = message.deletedAt;
           message.pinnedAt = null;
@@ -2274,7 +2335,7 @@ async function createNexoraServer(options = {}) {
       if (!REACTIONS.has(emoji) && !PLUS_REACTIONS.has(emoji)) return acknowledge({ ok: false, error: "Эта реакция недоступна." });
       let result;
       try {
-        result = await store.mutate((state) => {
+        result = await mutateSocket((state) => {
           const message = state.messages.find((item) => item.id === payload?.messageId && !item.deletedAt);
           const conversation = findConversation(state, message?.conversationId);
           if (!message || !canAccessConversation(state, conversation, user.id)) throw new Error("FORBIDDEN");
@@ -2303,10 +2364,10 @@ async function createNexoraServer(options = {}) {
     socket.on("message:pin", async (payload, acknowledge = () => {}) => {
       let result;
       try {
-        result = await store.mutate((state) => {
+        result = await mutateSocket((state) => {
           const message = state.messages.find((item) => item.id === payload?.messageId && !item.deletedAt);
           const conversation = findConversation(state, message?.conversationId);
-          if (!message || conversation?.type !== "room" || !roomPermission(state, conversation.roomId, user.id, "room.pin_messages")) throw new Error("FORBIDDEN");
+          if (!message || !canAccessConversation(state, conversation, user.id) || conversation?.type !== "room" || !roomPermission(state, conversation.roomId, user.id, "room.pin_messages")) throw new Error("FORBIDDEN");
           if (message.pinnedAt) {
             message.pinnedAt = null;
             message.pinnedBy = null;
@@ -2333,11 +2394,12 @@ async function createNexoraServer(options = {}) {
       const conversation = findConversation(state, conversationId);
       if (!canAccessConversation(state, conversation, user.id)) return acknowledge({ ok: false });
       const lastReadAt = nowIso();
-      await store.mutate((mutable) => {
+      try { await mutateSocket((mutable) => {
+        if (!canAccessConversation(mutable, findConversation(mutable, conversationId), user.id)) throw new Error("FORBIDDEN");
         const read = mutable.reads.find((item) => item.conversationId === conversationId && item.userId === user.id);
         if (read) read.lastReadAt = lastReadAt;
         else mutable.reads.push({ conversationId, userId: user.id, lastReadAt });
-      });
+      }); } catch (error) { return acknowledge({ ok: false, code: error.code || "FORBIDDEN" }); }
       const freshState = store.read();
       for (const participantId of usersForConversation(freshState, conversation)) {
         if (!canSeeReadReceipt(freshState, participantId, user.id)) continue;
@@ -2429,6 +2491,7 @@ async function createNexoraServer(options = {}) {
 
   async function close() {
     operational.beginDrain();
+    clearInterval(sessionSweep);
     v3Features?.stop();
     maintenance.stop();
     if (redirectServer?.listening) await new Promise((resolve) => redirectServer.close(resolve));

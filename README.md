@@ -9,160 +9,105 @@
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20PWA%20%7C%20Android-9b5cff)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Nexora** is a self-hosted messenger for Windows, Browser/PWA and Android. A Local Server owns authentication, authorization, rooms, ordinary server-readable messages, uploads, contacts, privacy policy, call signaling, audit and realtime visibility.
+**Nexora** — мессенджер с собственным Local Server для Windows, браузера/PWA и Android. Сервер отвечает за авторизацию, комнаты, сообщения, вложения, контакты, приватность, сигнализацию звонков и аудит.
 
-> **Nexora 3.6.0 Connect is an implementation candidate, not a published stable release.** The source branch adds contacts, privacy-aware presence/read receipts, one-to-one voice calls and access-validated profile links. Merge, `v3.6.0`, signed assets and GitHub Release remain blocked until exact-head CI, independent security review, production TURN verification, signing and installed cross-platform acceptance are complete.
+> **Nexora 3.6.0 — Connect Stabilization:** кандидат исходного кода, не опубликованный стабильный релиз. Тег `v3.6.0`, подписанные установщики и метаданные автообновления заблокированы до завершения всех проверок в [реестре доказательств](release-evidence/current.json).
 
-## Product status
+## Состояние продукта
 
-| Line | Purpose | Distribution status |
+| Версия | Назначение | Статус |
 |---|---|---|
-| `3.6.0` | Connect: contacts, requests, block/privacy, scoped presence/read receipts, direct voice calls and profile deep links | Implementation candidate in PR; signed publication blocked |
-| `3.5.0` | Mobile Continuity: scoped offline state, push, PWA/Android lifecycle and resumable media | Published unsigned manual-download baseline |
-| `3.4.0` | Stable Core: ordinary messaging, immutable legacy history, devices/sessions and backup verification | Source baseline merged into `main` |
-| `3.1.2` | Messaging and Pulse production hardening | Last confirmed signed production baseline |
+| `3.6.0` | Connect Stabilization: контакты, приватность, звонки, исправления безопасности и надёжности | Кандидат исходников; подписанная публикация заблокирована |
+| `3.5.0` | Mobile Continuity: офлайн-состояние, push, PWA/Android и загрузки | Опубликованная неподписанная версия для ручной установки |
+| `3.4.0` | Stable Core: сообщения, история, сессии, резервные копии | Базовая версия исходников |
+| `3.1.2` | Стабилизация сообщений и Pulse | Последняя подтверждённая подписанная версия |
 
-Canonical 3.6.0 records:
+Экспериментальные исходники Communities 3.7.0 не означают, что версия 3.7.0 выпущена.
 
-- [Release Notes 3.6.0](docs/releases/3.6.0/RELEASE_NOTES.md)
-- [Release Verification 3.6.0](docs/releases/3.6.0/RELEASE_VERIFICATION.md)
-- [Security Model](docs/SECURITY_MODEL.md)
-- [Architecture](docs/ARCHITECTURE.md)
-- [Operations Runbook](docs/OPERATIONS_RUNBOOK.md)
-- [Release evidence](release-evidence/current.json)
+## Connect Stabilization
 
-## Connect 3.6.0
+- Актуальность сессии проверяется при каждом входящем событии Socket.IO и перед записью; недействительные соединения отключаются.
+- Аварийный режим только чтения запрещает пользовательские мутации и приостанавливает доставку запланированных сообщений.
+- История использует составной курсор по времени и ID, чтобы не терять сообщения с одинаковыми отметками времени.
+- Идемпотентность контактных операций привязана к запросу, а результат сохраняется в одной транзакции с изменением состояния.
+- Новые резервные копии проверяют комплектность, размеры и SHA-256 вложений; старые копии проверяются по доступной информации.
+- Аудит production и полного дерева зависимостей блокирует high/critical; версия кэша PWA синхронизируется с версией приложения.
 
-### Contacts and profiles
+[Полный список исправлений, регрессий и оставшихся блокеров](docs/releases/3.6.0/STABILIZATION.md).
 
-- Contact requests have server-owned `pending`, `accepted`, `rejected`, `cancelled` and `expired` states.
-- Retry-sensitive transitions require `Idempotency-Key` and do not create duplicate side effects.
-- Search is rate-limited, cursor-paginated and privacy filtered.
-- Blocking removes contact state, cancels pending requests, hides presence details and prevents direct call/signaling access.
-- Unblock does not recreate a contact or restore prior permissions.
-- Profile and deep-link responses expose only fields allowed by current relationship and shared-room scope.
+## Возможности Connect
 
-### Presence and read receipts
+### Контакты и профили
 
-- Presence policies: `everyone`, `contacts`, `shared_rooms`, `nobody`.
-- Last-seen policies: `exact`, `approximate`, `hidden`.
-- Read-receipt policies are evaluated server-side both when serializing history and when emitting realtime events.
-- Privacy changes take effect without reconnect.
-- Multi-device presence remains online while at least one valid socket/session is active.
+- Состояния заявок контролирует сервер: `pending`, `accepted`, `rejected`, `cancelled`, `expired`.
+- Повторяемые операции требуют `Idempotency-Key`; поиск ограничен по частоте и политике приватности.
+- Блокировка удаляет контакт, отменяет заявки и запрещает прямые звонки; разблокировка не восстанавливает прежние права.
+- Профили и глубокие ссылки раскрывают только разрешённые поля.
 
-### One-to-one voice calls
+### Присутствие и прочтение
 
-- States: `ringing`, `connecting`, `active`, `reconnecting`, `ended`, `declined`, `missed`, `failed`.
-- Socket.IO signaling is authenticated, participant-bound and session-bound.
-- Signals carry a `callId`, sequence, type, bounded payload and short expiry.
-- Duplicate identical signals are idempotent; conflicting replay fails closed.
-- Per-account, per-device, per-target and per-call rate controls limit ringing and signaling abuse.
-- TURN credentials are generated by Local Server, short-lived and scoped to the authenticated call session.
-- Call history stores only participants, timestamps, outcome and duration. Nexora Server does not record voice media, SDP or ICE candidates.
-- Client cleanup closes the peer connection and releases microphone tracks on terminal/unmount paths.
+- Политики присутствия: `everyone`, `contacts`, `shared_rooms`, `nobody`.
+- Точность последнего посещения: `exact`, `approximate`, `hidden`.
+- Сервер фильтрует сведения о прочтении при выдаче истории и realtime-событиях; настройки действуют без переподключения.
+- Онлайн-статус учитывает действующие сессии нескольких устройств.
 
-### Client and platforms
+### Голосовые звонки
 
-- React/Vite provides profile/contact flows, privacy settings, call UI, device selection, mute, timer and diagnostics.
-- Electron isolates each Local Server in its own persistent partition and enforces HTTPS/certificate pinning.
-- Android uses an HTTPS-only WebView, rejects TLS errors, restricts navigation to the selected origin and grants audio capture only to that origin.
-- Browser/PWA uses the same server-authorized contracts and reports unsupported device/output capabilities explicitly.
+- Состояния: `ringing`, `connecting`, `active`, `reconnecting`, `ended`, `declined`, `missed`, `failed`.
+- Сигнализация Socket.IO привязана к участнику, сессии и звонку; проверяются последовательность, размер, срок действия и частота событий.
+- TURN-учётные данные краткоживущие, выдаются сервером; медиапоток не записывается Local Server.
+- История звонков хранит участников, время, результат и длительность; клиент освобождает микрофон и peer connection при завершении.
 
-## Data and migration
+### Платформы
 
-Local Server upgrades SQLite **schema 9 → 10** before network listen.
+- React/Vite: профили, контакты, приватность, звонки, выбор устройств, таймер и диагностика.
+- Electron: отдельные постоянные разделы для каждого Local Server, HTTPS и проверка сертификатов.
+- Android: HTTPS-only WebView, отказ при TLS-ошибках, ограничение навигации и доступа к микрофону выбранным origin.
+- PWA использует те же серверные контракты и сообщает об ограничениях устройств.
 
-The migration:
+## Данные и миграция
 
-1. checks source schema and rejects a future schema;
-2. runs `PRAGMA integrity_check`;
-3. checks free disk space;
-4. checkpoints WAL and creates a verified pre-migration backup;
-5. applies the additive schema in one immediate transaction;
-6. records schema/version verification metadata;
-7. checks destination integrity before services are mounted.
+Local Server обновляет SQLite **schema 9 → 10** до открытия сетевого порта: проверяет исходную схему, `PRAGMA integrity_check`, свободное место, WAL и резервную копию; затем применяет миграцию в одной транзакции и проверяет результат.
 
-Schema 10 adds:
+Новые таблицы: `connect_privacy`, `connect_call_history`, `connect_idempotency`, `connect_audit`. Существующие комнаты, переписки и вложения сохраняются. Архив Trust/MLS остаётся только для чтения; его шифротекст не преобразуется в обычные сообщения.
 
-- `connect_privacy`;
-- `connect_call_history` plus participant/time indexes;
-- `connect_idempotency` plus expiry index;
-- `connect_audit` plus actor/target indexes.
+## Граница безопасности
 
-Existing messages, direct conversations, room state and legacy Trust/MLS compatibility records remain intact. Legacy secure history remains read-only and is never converted into server-readable plaintext.
+Сервер является источником истины для сессий, Origin/CSRF, видимости ресурсов, контактов и блокировок, ролей и ограничений комнат, звонков, TURN, валидации, идемпотентности, аудита и realtime-рассылки. Скрытая кнопка интерфейса не заменяет проверку разрешений. Подробности — в [модели безопасности](docs/SECURITY_MODEL.md).
 
-## Security boundary
+## Разработка
 
-Local Server is authoritative for:
-
-- authentication and active device/session scope;
-- Origin/CSRF for browser mutations;
-- resource existence and hidden-not-found semantics;
-- contact/block/privacy policy;
-- room membership, roles, bans and restrictions;
-- call participants, session claim, state transitions and TURN credentials;
-- input shape, payload size, rate limits, idempotency and audit;
-- realtime recipient filtering and session revocation.
-
-A hidden or disabled client control is not authorization. Direct REST and Socket.IO bypass paths are covered by regression tests.
-
-Stable Connect errors include `AUTH_REQUIRED`, `CSRF_INVALID`, `FORBIDDEN`, `RESOURCE_NOT_FOUND`, `STATE_CONFLICT`, `VALIDATION_FAILED`, `RATE_LIMITED`, `POLICY_RESTRICTED`, `TEMPORARY_UNAVAILABLE`, `CONTACT_BLOCKED`, `CALL_STATE_CONFLICT`, `CALL_TARGET_UNAVAILABLE` and `TURN_UNAVAILABLE`.
-
-## Development
-
-Requirements:
-
-- Node.js `22.16+`;
-- npm;
-- Java 17 and Gradle 8.13 for Android.
+Требования: Node.js `22.16+`, npm; для Android — Java 17 и Gradle 8.13.
 
 ```bash
 npm ci
 npm run dev
 ```
 
-Verification:
+Проверки:
 
 ```bash
-npm run check
-npm run test:unit
-npm run test:performance
-npm run audit:security
-npm run release:consistency
 npm run release:check
 npm run test:soak
 gradle -p android :app:assembleDebug --no-daemon
 ```
 
-## Signed release policy
+`release:check` проверяет согласованность версий, синтаксис, web-сборку, конфигурацию Electron, тесты, производительность и безопасность зависимостей.
 
-Nexora 3.6.0 is configured as a **signed-stable-only** publication. The release workflow is fail-closed and requires:
+## Правила выпуска
 
-- completed independent security review with no unresolved high/critical findings;
-- production TURN configuration and acceptance;
-- signed Windows Client/Server installers with verified Authenticode subject, thumbprint and timestamp;
-- signed Android APK with the approved certificate SHA-256;
-- Windows 10/11, Android and PWA installed acceptance;
-- Windows↔Android, Windows↔PWA and Android↔PWA call matrix;
-- Client/Server blockmaps and `latest.yml`/`server.yml` updater metadata;
-- source/PWA archives, SPDX SBOM, signature evidence and `SHA256SUMS.txt`;
-- installed-package smoke and post-publication re-download verification.
+Стабильный 3.6.0 допускает только подписанную публикацию. Необходимы независимый аудит безопасности, production TURN, установленные Windows 10/11, Android и PWA, матрица звонков между платформами, проверенные подписи Windows/Android, блокмапы и метаданные автообновления, архивы, SPDX SBOM, SHA-256 и проверка повторно скачанных артефактов. Объединение исправлений исходников не подтверждает выпуск.
 
-Until those records are complete, the branch must remain a candidate: no merge-to-release claim, official tag, GitHub Release or updater metadata publication.
+## Документация
 
-## Documentation
+- [Портал документации](docs/README.md) · [Индекс проекта](PROJECT_INDEX.md)
+- [Архитектура](docs/ARCHITECTURE.md) · [Модель безопасности](docs/SECURITY_MODEL.md)
+- [Развёртывание](docs/DEPLOYMENT.md) · [Эксплуатация](docs/OPERATIONS_RUNBOOK.md)
+- [Администратор](ADMIN_GUIDE.md) · [Тестировщик](TESTER_GUIDE.md)
+- [Политика релизов](docs/RELEASE_POLICY.md) · [Чек-лист](docs/RELEASE_CHECKLIST.md)
+- [Заметки 3.6.0](docs/releases/3.6.0/RELEASE_NOTES.md) · [Приёмка 3.6.0](docs/releases/3.6.0/RELEASE_VERIFICATION.md)
+- [История версий](CHANGELOG.md) · [Архив релизов](docs/releases/README.md)
 
-- [Documentation Portal](docs/README.md)
-- [Project Index](PROJECT_INDEX.md)
-- [Architecture](docs/ARCHITECTURE.md)
-- [Security Model](docs/SECURITY_MODEL.md)
-- [Deployment](docs/DEPLOYMENT.md)
-- [Operations Runbook](docs/OPERATIONS_RUNBOOK.md)
-- [Administrator Guide](ADMIN_GUIDE.md)
-- [Tester Guide](TESTER_GUIDE.md)
-- [Release Policy](docs/RELEASE_POLICY.md)
-- [Release Checklist](docs/RELEASE_CHECKLIST.md)
-
-## License
+## Лицензия
 
 [MIT](LICENSE)
