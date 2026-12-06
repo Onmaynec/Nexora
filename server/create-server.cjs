@@ -2091,7 +2091,7 @@ async function createNexoraServer(options = {}) {
     // Terminating a call is allowed during read-only to release media resources.
     socket.use((packet, proceed) => {
       if (store.restoring) return proceed(new Error("SERVER_RESTORING"));
-      const mutates = !["typing:set", "call:end", "call:decline"].includes(packet[0]);
+      const mutates = !["typing:set", "call:end", "call:decline", "communities:subscribe", "communities:unsubscribe"].includes(packet[0]);
       const failure = socketAccessError(store.read(), user.id, session.id, mutates);
       if (!failure) return proceed();
       const acknowledge = packet.at(-1);

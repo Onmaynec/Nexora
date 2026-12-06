@@ -17,7 +17,8 @@ const { createMobilePushService } = require("./mobile-push-service.cjs");
 const { createPushGatewayTransport } = require("./push-gateway.cjs");
 const { upgradeStoreToSchema10 } = require("./connect-schema10.cjs");
 const { mountConnect } = require("./connect.cjs");
-const { mountCommunities } = require("./communities.cjs");
+const { mountCommunities, installTables } = require("./communities.cjs");
+const { upgradeCommunitySchema } = require("./community-schema.cjs");
 
 function parsePublicKeys(options = {}) {
   const values = [];
@@ -151,6 +152,9 @@ async function createNexoraServer(options = {}) {
       log,
     });
     const communitiesOptIn = options.experimentalCommunities ?? (process.env.NEXORA_EXPERIMENTAL_COMMUNITIES === "1");
+    const communityMigration = communitiesOptIn === true ? await upgradeCommunitySchema({
+      store: instance.store, maintenance: instance.maintenance, installTables, log,
+    }) : null;
     const communities = communitiesOptIn === true ? mountCommunities({
       app: instance.app,
       store: instance.store,
@@ -188,6 +192,7 @@ async function createNexoraServer(options = {}) {
       mobileContinuity: { ...mobileContinuity.status(), pushGateway: mobilePush.status() },
       connect: connect.status(),
       communities: communities?.status() ?? { enabled: false },
+      communityMigration,
       trust: { runtime: "retired", legacyHistory: "read_only", encryptedAttachments: false, deviceScopedRealtime: false, activeGroups: 0 },
       migration: connectMigration,
       migrations: { pulse: pulseMigration, legacyTrust: legacyTrustMigration, mobileContinuity: mobileContinuityMigration, connect: connectMigration },

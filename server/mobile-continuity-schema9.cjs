@@ -159,6 +159,7 @@ async function applySchema9Migration({ store, databaseFile = store?.filePath, lo
 async function upgradeStoreToSchema9(store, options = {}) {
   const migration = await applySchema9Migration({ store, databaseFile: options.databaseFile || store.filePath, log: options.log });
   if (store.__nexoraSchema9Patched) return migration;
+  store.__nexoraRestoreSchemaVersion = Math.max(store.__nexoraRestoreSchemaVersion || 0, MOBILE_CONTINUITY_SCHEMA_VERSION);
 
   const originalPersistState = store.persistState.bind(store);
   store.persistState = function persistStateSchema9(nextState, transactionWork) {
@@ -176,6 +177,10 @@ async function upgradeStoreToSchema9(store, options = {}) {
   if (originalReplaceDatabase) {
     store.replaceDatabase = async function replaceDatabaseSchema9(sourcePath) {
       const result = await originalReplaceDatabase(sourcePath);
+      // A newer installed migration owns its version. Never run this older
+      // migration on a supported newer snapshot or downgrade its version.
+      const restoredVersion = readSchemaVersion(this.db);
+      if (restoredVersion > MOBILE_CONTINUITY_SCHEMA_VERSION && restoredVersion <= this.__nexoraRestoreSchemaVersion) return result;
       await applySchema9Migration({ store: this, databaseFile: this.filePath, log: options.log });
       enforceSchemaVersion(this);
       return result;

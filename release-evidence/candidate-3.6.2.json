@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 5,
+  "version": "3.6.2",
+  "tag": "v3.6.2",
+  "status": "implementation-candidate",
+  "published": false,
+  "signed": false,
+  "distribution": "signed-stable-pending-evidence",
+  "repository": "Onmaynec/Nexora",
+  "branch": "main",
+  "baseline": "3.5.0",
+  "releaseWorkflow": ".github/workflows/release.yml",
+  "requiredEnvironment": "nexora-production-release",
+  "publicationPolicy": {
+    "prerelease": false,
+    "latest": true,
+    "requiresSignedArtifacts": true,
+    "updaterMetadataPublished": false,
+    "sha256Required": true,
+    "sbomRequired": true,
+    "crossPlatformCallAcceptanceRequired": true
+  },
+  "releaseBlockers": [
+    "complete-independent-security-review-with-no-unresolved-high-or-critical-findings",
+    "configure-and-verify-production-turn-with-short-lived-credentials",
+    "complete-installed-windows-10-and-windows-11-call-acceptance",
+    "complete-android-pwa-windows-cross-platform-call-matrix",
+    "provide-valid-windows-and-android-code-signing-credentials",
+    "complete-release-assets-signature-checksum-and-redownload-smoke-evidence",
+    "verify-managed-backup-and-restore-on-supported-installed-platforms",
+    "complete-production-system-push-acceptance"
+  ],
+  "guarantees": {
+    "ordinaryMessagingWritable": true,
+    "trustMlsRuntime": "retired",
+    "legacySecureHistory": "read-only",
+    "callMediaStoredByServer": false,
+    "turnCredentialsStaticInClient": false,
+    "blockTerminatesSignaling": true,
+    "stablePublicationAuthorized": false
+  },
+  "plannedAssets": [
+    "Nexora-Client-Setup-3.6.2.exe",
+    "Nexora-Client-Setup-3.6.2.exe.blockmap",
+    "latest.yml",
+    "Nexora-Server-Setup-3.6.2.exe",
+    "Nexora-Server-Setup-3.6.2.exe.blockmap",
+    "server.yml",
+    "Nexora-Android-3.6.2.apk",
+    "Nexora-PWA-3.6.2.zip",
+    "Nexora-3.6.2-source.zip",
+    "Nexora-3.6.2.spdx.json",
+    "WINDOWS-SIGNATURE-EVIDENCE.json",
+    "ANDROID-SIGNATURE-EVIDENCE.txt",
+    "RELEASE-EVIDENCE.json",
+    "SHA256SUMS.txt"
+  ],
+  "verification": {
+    "status": "requires-green-exact-head-ci-and-external-evidence",
+    "head": null,
+    "ciRuns": [],
+    "productionDependencyAudit": {
+      "high": null,
+      "critical": null
+    }
+  },
+  "sourceBaseline": "3.6.1"
+}

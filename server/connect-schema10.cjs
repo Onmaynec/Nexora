@@ -169,6 +169,7 @@ async function applySchema10Migration({ store, databaseFile = store?.filePath, l
 async function upgradeStoreToSchema10(store, options = {}) {
   const migration = await applySchema10Migration({ store, databaseFile: options.databaseFile || store.filePath, log: options.log });
   if (store.__nexoraSchema10Patched) return migration;
+  store.__nexoraRestoreSchemaVersion = Math.max(store.__nexoraRestoreSchemaVersion || 0, CONNECT_SCHEMA_VERSION);
 
   const originalPersistState = store.persistState.bind(store);
   store.persistState = function persistStateSchema10(nextState, transactionWork) {
