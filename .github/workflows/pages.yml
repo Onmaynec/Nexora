@@ -165,11 +165,16 @@ jobs:
           name: nexora-pages-site
           path: _site
       - uses: actions/configure-pages@v6
+      # A failed deployment can leave its artifact in this workflow run.
+      # Use the attempt number to prevent deploy-pages from finding duplicates.
       - uses: actions/upload-pages-artifact@v4
         with:
+          name: github-pages-attempt-${{ github.run_attempt }}
           path: _site
       - id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-attempt-${{ github.run_attempt }}
       - name: Smoke-check published sites
         shell: bash
         run: |
