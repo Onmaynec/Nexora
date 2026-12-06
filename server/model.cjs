@@ -134,7 +134,7 @@ function messagePreview(state, message) {
   };
 }
 
-function serializeMessage(state, message, viewerId) {
+function serializeMessage(state, message, viewerId, repository=null) {
   const sender = findUser(state, message.senderId);
   const conversation = findConversation(state, message.conversationId);
   const reactions = state.reactions.filter((reaction) => reaction.messageId === message.id);
@@ -154,9 +154,13 @@ function serializeMessage(state, message, viewerId) {
       canSeeReadReceipt(state, viewerId, read.userId),
   ).length : 0;
 
-  const reply = message.replyToId
-    ? messagePreview(state, state.messages.find((candidate) => candidate.id === message.replyToId))
+  const replyRecord=message.replyToId
+    ? (repository ? repository.findById(message.replyToId) : state.messages.find(candidate=>candidate.id===message.replyToId))
     : null;
+  const reply=replyRecord && replyRecord.conversationId===message.conversationId &&
+    (!replyRecord.pendingApproval || replyRecord.senderId===viewerId || canModerateConversation(state,conversation,viewerId) ||
+      (conversation?.type==="room" && roomPermission(state,conversation.roomId,viewerId,"room.manage_reports")))
+    ? messagePreview(state,replyRecord):null;
   const file = message.fileId ? state.files.find((candidate) => candidate.id === message.fileId && !candidate.deletedAt) : null;
   const deleted = Boolean(message.deletedAt);
   const attachmentExpired = Boolean(message.attachmentExpiredAt && !deleted);
@@ -222,23 +226,22 @@ function serializeMessage(state, message, viewerId) {
   };
 }
 
-function serializeConversation(state, conversation, viewerId, onlineUserIds = new Set()) {
+function serializeConversation(state, conversation, viewerId, onlineUserIds = new Set(), repository=null) {
   const viewerCanModerate = canModerateConversation(state, conversation, viewerId)
     || (conversation.type === "room" && (roomPermission(state, conversation.roomId, viewerId, "room.delete_messages") || roomPermission(state, conversation.roomId, viewerId, "room.manage_reports")));
-  const messages = state.messages
-    .filter((message) => message.conversationId === conversation.id && (!message.pendingApproval || viewerCanModerate || message.senderId === viewerId))
-    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
-  const lastMessage = messages.at(-1) ?? null;
-  const viewerReadAt = readAt(state, conversation.id, viewerId);
-  const unreadCount = messages.filter(
-    (message) =>
-      message.senderId !== viewerId &&
-      !message.deletedAt &&
-      (!viewerReadAt || Date.parse(message.createdAt) > Date.parse(viewerReadAt)),
-  ).length;
-  const firstUnreadMessageId = messages.find(
-    (message) => message.senderId !== viewerId && !message.deletedAt && (!viewerReadAt || Date.parse(message.createdAt) > Date.parse(viewerReadAt)),
-  )?.id ?? null;
+  const viewerReadAt = readAt(state,conversation.id,viewerId);
+  let summary;
+  if(repository) {
+    summary=repository.summary(conversation.id,{viewerId,canReview:viewerCanModerate,readAt:viewerReadAt});
+  } else {
+    const messages=state.messages
+      .filter(message=>message.conversationId===conversation.id && (!message.pendingApproval||viewerCanModerate||message.senderId===viewerId))
+      .sort((a,b)=>Date.parse(a.createdAt)-Date.parse(b.createdAt)||(a.id<b.id?-1:a.id>b.id?1:0));
+    const unread=messages.filter(message=>message.senderId!==viewerId&&!message.deletedAt&&(!viewerReadAt||Date.parse(message.createdAt)>Date.parse(viewerReadAt)));
+    summary={lastMessage:messages.at(-1)??null,unreadCount:unread.length,firstUnreadMessageId:unread[0]?.id??null,
+      pinned:messages.filter(message=>message.pinnedAt&&!message.deletedAt).sort((a,b)=>Date.parse(b.pinnedAt)-Date.parse(a.pinnedAt)||(a.id<b.id?-1:a.id>b.id?1:0))};
+  }
+  const {lastMessage,unreadCount,firstUnreadMessageId,pinned}=summary;
   const notificationSettings = conversationSetting(state, conversation.id, viewerId);
 
   if (conversation.type === "dm") {
@@ -266,13 +269,10 @@ function serializeConversation(state, conversation, viewerId, onlineUserIds = ne
         compact: Boolean(notificationSettings.compact),
         mode: notificationSettings.notificationMode ?? "all",
       },
-      lastMessage: lastMessage ? serializeMessage(state, lastMessage, viewerId) : null,
+      lastMessage: lastMessage ? serializeMessage(state, lastMessage, viewerId, repository) : null,
       updatedAt: lastMessage?.createdAt ?? conversation.createdAt,
       members: conversation.userIds.map((id) => publicUser(findUser(state, id))).filter(Boolean),
-      pinned: messages
-        .filter((message) => message.pinnedAt && !message.deletedAt)
-        .sort((a, b) => Date.parse(b.pinnedAt) - Date.parse(a.pinnedAt))
-        .map((message) => serializeMessage(state, message, viewerId)),
+      pinned: pinned.map(message=>serializeMessage(state,message,viewerId,repository)),
     };
   }
 
@@ -378,20 +378,17 @@ function serializeConversation(state, conversation, viewerId, onlineUserIds = ne
       compact: Boolean(notificationSettings.compact),
       mode: notificationSettings.notificationMode ?? "all",
     },
-    lastMessage: lastMessage ? serializeMessage(state, lastMessage, viewerId) : null,
+    lastMessage: lastMessage ? serializeMessage(state, lastMessage, viewerId, repository) : null,
     updatedAt: lastMessage?.createdAt ?? conversation.createdAt,
     members,
-    pinned: messages
-      .filter((message) => message.pinnedAt && !message.deletedAt)
-      .sort((a, b) => Date.parse(b.pinnedAt) - Date.parse(a.pinnedAt))
-      .map((message) => serializeMessage(state, message, viewerId)),
+    pinned: pinned.map(message=>serializeMessage(state,message,viewerId,repository)),
   };
 }
 
-function conversationList(state, viewerId, onlineUserIds = new Set()) {
+function conversationList(state, viewerId, onlineUserIds = new Set(), repository=null) {
   return state.conversations
     .filter((conversation) => canAccessConversation(state, conversation, viewerId))
-    .map((conversation) => serializeConversation(state, conversation, viewerId, onlineUserIds))
+    .map((conversation) => serializeConversation(state, conversation, viewerId, onlineUserIds,repository))
     .filter(Boolean)
     .sort((a, b) => {
       const pinned = Number(Boolean(b.notificationSettings?.pinned)) - Number(Boolean(a.notificationSettings?.pinned));

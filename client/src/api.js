@@ -9,7 +9,7 @@ export class ApiError extends Error {
   }
 }
 
-export const CLIENT_VERSION = "3.6.1";
+export const CLIENT_VERSION = "3.6.2";
 const DEVICE_ID_KEY = "nexora:device-id";
 const RESUMABLE_THRESHOLD = 256 * 1024;
 

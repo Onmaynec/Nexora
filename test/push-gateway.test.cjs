@@ -281,3 +281,28 @@ test("full preview is only produced for an explicitly selected subscription poli
   assert.equal(generic.notification.body.includes("explicit preview"), false);
   assert.equal(full.notification.body.includes("explicit preview"), true);
 });
+
+test("push revalidates the next subscription and current privacy after an awaited delivery",async ()=>{
+  const now=new Date("2026-07-25T12:00:00.000Z");
+  const {state,event,keySource,subscriptions}=pushFixture(now);
+  subscriptions.push({...subscriptions[0],id:"second-device-12345678",installation_id:"second-install-12345678",preview_policy:"full"});
+  const emitted=new EventEmitter();
+  const store=createMemoryStore(state,subscriptions,emitted);
+  const sent=[];
+  const transport={configured:true,status:()=>({configured:true}),async send(delivery){
+    sent.push(delivery);
+    if(sent.length===1){subscriptions[1].revoked_at=now.toISOString();state.blocks=[{blockerId:"recipient-12345678",blockedId:"sender-12345678"}];}
+    return {ok:true};
+  }};
+  const service=createMobilePushService({store,events:emitted,serverId:"server-12345678",pushTokenKey:keySource,transport,clock:()=>new Date(now)});
+  try{await service.start();await service.drain();assert.equal(sent.length,1);
+    assert.equal(state.meta.mobilePushDispatch[event.id].subscriptions[subscriptions[1].id].status,"revoked");
+  }finally{await service.close();}
+});
+
+test("blocked peers cannot receive a queued DM push even with full preview enabled",()=>{
+  const now=new Date("2026-07-25T12:00:00.000Z");
+  const {state,event,subscriptions}=pushFixture(now);
+  state.blocks=[{blockerId:"recipient-12345678",blockedId:"sender-12345678"}];
+  assert.equal(buildPushDelivery(state,event,{...subscriptions[0],preview_policy:"full"},"server-12345678",null,now),null);
+});

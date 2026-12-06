@@ -22,7 +22,7 @@ function trimEvents(state) {
   return state.meta.firstRetainedEventSequence;
 }
 
-function appendEvent(state, {
+function createEvent(sequence, {
   type,
   actorId = null,
   userIds = [],
@@ -32,11 +32,7 @@ function appendEvent(state, {
   payload = {},
   createdAt = new Date().toISOString(),
 }) {
-  if (!state.meta || typeof state.meta !== "object") state.meta = {};
-  if (!Array.isArray(state.events)) state.events = [];
-  const sequence = Math.max(0, Number(state.meta.lastEventSequence) || 0) + 1;
-  state.meta.lastEventSequence = sequence;
-  const event = {
+  return {
     id: crypto.randomUUID(),
     sequence,
     version: 1,
@@ -50,6 +46,14 @@ function appendEvent(state, {
     payload: payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {},
     createdAt,
   };
+}
+
+function appendEvent(state, input) {
+  if (!state.meta || typeof state.meta !== "object") state.meta = {};
+  if (!Array.isArray(state.events)) state.events = [];
+  const sequence = Math.max(0, Number(state.meta.lastEventSequence) || 0) + 1;
+  state.meta.lastEventSequence = sequence;
+  const event = createEvent(sequence, input);
   state.events.push(event);
   trimEvents(state);
   return event;
@@ -92,6 +96,7 @@ module.exports = {
   DEFAULT_EVENT_RETENTION,
   addNotification,
   appendEvent,
+  createEvent,
   eventVisibleTo,
   mentionedUsers,
   retentionLimit,

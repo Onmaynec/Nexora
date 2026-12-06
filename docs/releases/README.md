@@ -6,7 +6,8 @@ Release documentation is grouped by version under this directory. The canonical 
 
 | Версия | Заметки | Приёмка | Статус |
 |---|---|---|---|
-| `3.6.1` | [Core Hardening](3.6.1/RELEASE_NOTES.md) | [Verification](3.6.1/RELEASE_VERIFICATION.md) | [Кандидат](../../release-evidence/current.json) |
+| `3.6.2` | [Scalability & Core Reliability](3.6.2/RELEASE_NOTES.md) | [Verification](3.6.2/RELEASE_VERIFICATION.md) | [Кандидат](../../release-evidence/current.json) |
+| `3.6.1` | [Core Hardening](3.6.1/RELEASE_NOTES.md) | [Verification](3.6.1/RELEASE_VERIFICATION.md) | [Предыдущий кандидат](../../release-evidence/candidate-3.6.1.json) |
 | `3.6.0` | [Connect Stabilization](3.6.0/STABILIZATION.md), [Release notes](3.6.0/RELEASE_NOTES.md) | [Verification](3.6.0/RELEASE_VERIFICATION.md) | [Исторический кандидат](../../release-evidence/candidate-3.6.0.json) |
 | `3.5.0` | [Release notes](3.5.0/RELEASE_NOTES.md) | [Verification](3.5.0/RELEASE_VERIFICATION.md) | Неподписанная ручная публикация |
 | `3.4.0` | [Release notes](3.4.0/RELEASE_NOTES.md) | [Verification](3.4.0/RELEASE_VERIFICATION.md) | Исторические исходники |

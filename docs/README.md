@@ -1,6 +1,6 @@
 # Документация Nexora
 
-> Текущий кандидат исходников: **3.6.1 — Core Hardening** ([изменения](releases/3.6.1/RELEASE_NOTES.md)). Материалы Connect 3.6.0 ниже описывают предыдущую базу; подписанный выпуск не подтверждён.
+> Текущий кандидат исходников: **3.6.2 — Scalability & Core Reliability** ([изменения](releases/3.6.2/RELEASE_NOTES.md)). Материалы Connect 3.6.0 и Core Hardening 3.6.1 описывают предыдущие базы; подписанный выпуск не подтверждён.
 
 Официальная точка входа в product, architecture, security, operations, testing и release documentation.
 
@@ -8,8 +8,8 @@
 
 | Параметр | Значение |
 |---|---|
-| Current repository version | `3.6.1` |
-| Classification | Core Hardening — кандидат исходников |
+| Current repository version | `3.6.2` |
+| Classification | Scalability & Core Reliability — кандидат исходников |
 | Publication | Blocked pending exact-head gates, independent review, production TURN, signing and installed cross-platform acceptance |
 | Published source baseline | Nexora `3.5.0` Mobile Continuity |
 | Signed production baseline | `3.1.2` |
