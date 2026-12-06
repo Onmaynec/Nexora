@@ -63,15 +63,15 @@ test("Pulse Sandbox serves catalog, receipts and room goals without Cloud fallba
   assert.match(sandbox, /WALLET_INSUFFICIENT_FUNDS/);
 });
 
-test("official 3.6.0 release is signed, non-prerelease and updater-complete", () => {
+test("official signed release is signed, non-prerelease and updater-complete", () => {
   const workflow = read(".github/workflows/release.yml");
-  const notes = read("docs/releases/3.6.0/RELEASE_NOTES.md");
+  const notes = read(`docs/releases/${require("../package.json").version}/RELEASE_NOTES.md`);
   const evidence = JSON.parse(read("release-evidence/current.json"));
   const legacySite = read("website/app.js");
   const siteFixes = read("website/site-fixes.js");
   const composedSite = `${legacySite}\n${siteFixes}`;
 
-  assert.match(workflow, /name: Nexora 3\.6\.0 signed stable release/);
+  assert.match(workflow, /name: Nexora signed stable release/);
   assert.match(workflow, /environment: nexora-production-release/);
   assert.match(workflow, /Verify release approval and external evidence/);
   assert.match(workflow, /Build signed Windows Client and Server/);

@@ -4,15 +4,15 @@
 
 | Параметр | Значение |
 |---|---|
-| Repository version | `3.6.0` |
+| Repository version | `3.6.1` |
 | Classification | Implementation candidate — Connect |
-| Publication | Implementation candidate; `v3.5.0` опубликована unsigned, а 3.6.0 блокируется signing, independent review и platform acceptance |
+| Publication | Implementation candidate; `v3.5.0` опубликована unsigned, а 3.6.1 блокируется signing, independent review и platform acceptance |
 | Signed production baseline | `3.1.2` |
 | Application API | v3 |
 | Legacy Trust/MLS API | retired; write paths return `410/LEGACY_READ_ONLY` |
 | Local Server database | SQLite schema 10 over schema 9, legacy schema 8 read-only |
 
-Этот индекс описывает кандидата 3.6.0 в ветке `release/3.6.0-connect` и PR #110. Опубликованная версия в `main` — 3.5.0. До merge, проверки и публикации функции Connect не считаются частью стабильного дистрибутива.
+Исходная база Core Hardening 3.6.1 — Connect Stabilization из main; последний опубликованный дистрибутив остаётся 3.5.0. Слияние исходников не означает подписанный выпуск.
 
 ## Entry points
 
@@ -111,7 +111,7 @@ Mutating browser requests require authentication, Origin/CSRF, resource scope, p
 | `test/stable-core-reliability.test.cjs` | backup verify, rollback, future schema and disk-full failpoint |
 | `test/update-service.test.cjs` | Client/Server channels, tamper errors and no-downgrade |
 | `test/security-hardening-3.2.3.test.cjs` | CSRF, bans, cleanup, admin signing status and retired APIs |
-| `scripts/security-audit.cjs` | security invariants, signed 3.6.0 release checks and production dependency audit |
+| `scripts/security-audit.cjs` | security invariants, signed release checks and production dependency audit |
 | `test/connect-3.6.test.cjs` | Connect API/realtime/privacy and call lifecycle regressions |
 | `test/performance.test.cjs` | schema 10 performance and integrity |
 | `scripts/soak-test.cjs` | long-running state, backup and integrity |
@@ -130,9 +130,9 @@ Mutating browser requests require authentication, Origin/CSRF, resource scope, p
 | `gradle -p android :app:assembleDebug --no-daemon` | Android source build |
 | `npm run release:windows:signed` | signed Windows build after external prerequisites are configured |
 
-## Release blockers — Nexora 3.6.0
+## Release blockers — Nexora 3.6.1
 
-Ветка остаётся implementation candidate. Нельзя публиковать `v3.6.0`, считать её signed stable или включать updater metadata до закрытия каждого пункта [verification](docs/releases/3.6.0/RELEASE_VERIFICATION.md):
+Ветка остаётся implementation candidate. Нельзя публиковать `v3.6.1`, считать её signed stable или включать updater metadata до закрытия каждого пункта [verification](docs/releases/3.6.1/RELEASE_VERIFICATION.md):
 
 1. Успешные exact-head source checks, включая Android build, security audit, integration и soak.
 2. Независимый security review без незакрытых high/critical findings.

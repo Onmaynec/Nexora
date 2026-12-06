@@ -1,5 +1,7 @@
 # GitHub Release и обновления Nexora 3.6.0
 
+> Текущий кандидат исходников: **3.6.1 — Core Hardening** ([изменения](releases/3.6.1/RELEASE_NOTES.md)). Материалы Connect 3.6.0 ниже описывают предыдущую базу; подписанный выпуск не подтверждён.
+
 ## 1. Repository controls
 
 Repository: [`Onmaynec/Nexora`](https://github.com/Onmaynec/Nexora).
@@ -121,17 +123,11 @@ Before merge:
 - release evidence is either a truthful blocked candidate or a fully approved release state;
 - repository policy approvals are satisfied.
 
-Only a genuinely release-approved merge should use a merge commit beginning with:
-
-```text
-release: Nexora 3.6.0
-```
-
-That prefix starts the signed publication workflow on `main`. A candidate-only merge must not accidentally use the release trigger.
+Signed publication is manual: use `.github/workflows/release.yml` workflow_dispatch with the exact 40-character main commit SHA after independent approval. No commit prefix triggers publication.
 
 ## 7. Signed release workflow
 
-`.github/workflows/release.yml` publishes only Nexora 3.6.0 signed stable.
+The signed workflow resolves the stable version from package.json and rejects non-main commits and mutable references.
 
 Execution sequence:
 

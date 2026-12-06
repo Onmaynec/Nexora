@@ -1,5 +1,7 @@
 # Nexora 3.6.0 Connect — Release Checklist
 
+> Текущий кандидат исходников: **3.6.1 — Core Hardening** ([изменения](releases/3.6.1/RELEASE_NOTES.md)). Материалы Connect 3.6.0 ниже описывают предыдущую базу; подписанный выпуск не подтверждён.
+
 Every checked item requires real evidence. An unchecked external prerequisite blocks merge-to-release, tag and GitHub Release.
 
 ## 1. Identity and repository state

@@ -1,5 +1,7 @@
 # Участие в разработке Nexora
 
+> Текущий кандидат исходников: **3.6.1 — Core Hardening** ([изменения](docs/releases/3.6.1/RELEASE_NOTES.md)). Материалы Connect 3.6.0 ниже описывают предыдущую базу; подписанный выпуск не подтверждён.
+
 Документ определяет workflow, quality gates и security expectations для Issues, Pull Requests и документации.
 
 Участие регулируется [Code of Conduct](CODE_OF_CONDUCT.md). Уязвимости сообщаются только по [Security Policy](SECURITY.md).

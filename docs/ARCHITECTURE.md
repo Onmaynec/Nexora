@@ -1,5 +1,7 @@
 # Архитектура Nexora 3.6.0 Connect
 
+> Текущий кандидат исходников: **3.6.1 — Core Hardening** ([изменения](releases/3.6.1/RELEASE_NOTES.md)). Материалы Connect 3.6.0 ниже описывают предыдущую базу; подписанный выпуск не подтверждён.
+
 ## Scope and release state
 
 Документ описывает кандидата Connect Stabilization на основе `main`, а не опубликованный релиз `v3.6.0`. См. [стабилизацию](releases/3.6.0/STABILIZATION.md).

@@ -1,5 +1,5 @@
 const CACHE_PREFIX = "nexora-shell-";
-const CACHE = "nexora-shell-v3.6.0";
+const CACHE = "nexora-shell-v3.6.1";
 const SHELL = ["/", "/manifest.webmanifest", "/nexora-icon.png"];
 
 function cacheable(request, response) {

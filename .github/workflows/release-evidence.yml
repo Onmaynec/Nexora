@@ -1,184 +1,37 @@
-name: Record release evidence
-
+name: Verify published signed release
 on:
-  release:
-    types: [published]
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/release-evidence.yml"
-
+    inputs:
+      version:
+        description: Published stable version (X.Y.Z)
+        required: true
+        type: string
 permissions:
-  contents: write
-
-# A reviewed workflow change may replay verification when a release event was delayed.
-concurrency:
-  group: release-evidence-${{ github.event.release.tag_name || github.sha }}
-  cancel-in-progress: false
-
+  contents: read
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.16.0
-
-      - name: Read published release
+      - name: Fetch and verify immutable signed release evidence
         shell: bash
         run: |
           set -euo pipefail
-          version=$(node -p "require('./package.json').version")
-          tag="v${version}"
-          for attempt in $(seq 1 90); do
-            if gh release view "$tag" --repo "${{ github.repository }}" --json tagName,name,isDraft,isPrerelease,url,assets > /tmp/release.json 2>/dev/null; then
-              echo "Release $tag is available."
-              echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
-              echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
-              exit 0
-            fi
-            echo "Attempt $attempt/90: release $tag is not published yet."
-            sleep 10
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$VERSION"
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,tagName > /tmp/release.json
+          jq -e --arg tag "$tag" '.tagName == $tag and (.isDraft|not) and (.isPrerelease|not)' /tmp/release.json
+          mkdir artifacts
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir artifacts
+          cd artifacts
+          for asset in "Nexora-Client-Setup-$VERSION.exe" "Nexora-Server-Setup-$VERSION.exe" "Nexora-Client-Setup-$VERSION.exe.blockmap" "Nexora-Server-Setup-$VERSION.exe.blockmap" latest.yml server.yml "Nexora-Android-$VERSION.apk" "Nexora-PWA-$VERSION.zip" "Nexora-$VERSION-source.zip" "Nexora-$VERSION.spdx.json" WINDOWS-SIGNATURE-EVIDENCE.json ANDROID-SIGNATURE-EVIDENCE.txt RELEASE-EVIDENCE.json SHA256SUMS.txt; do
+            test -s "$asset"
           done
-          echo "Release $tag was not published within the verification window." >&2
-          exit 1
-
-      - name: Smoke published Client, Server, Android and PWA assets
-        shell: bash
-        run: |
-          set -euo pipefail
-          directory=/tmp/nexora-release-assets
-          rm -rf "$directory"
-          mkdir -p "$directory"
-          gh release download "$RELEASE_TAG" --repo "${{ github.repository }}" --dir "$directory"
-          cd "$directory"
-          sha256sum --check SHA256SUMS.txt
-
-          client=$(find . -maxdepth 1 -type f -name "Nexora-Client-Setup-${RELEASE_VERSION}*.exe" -print -quit)
-          server=$(find . -maxdepth 1 -type f -name "Nexora-Server-Setup-${RELEASE_VERSION}*.exe" -print -quit)
-          android="./Nexora-Android-${RELEASE_VERSION}-UNSIGNED-TEST.apk"
-          pwa="./Nexora-PWA-${RELEASE_VERSION}.zip"
-
-          test -n "$client" && test -f "$client"
-          test -n "$server" && test -f "$server"
-          test -f "$android"
-          test -f "$pwa"
-          test "$(stat -c%s "$client")" -gt 10000000
-          test "$(stat -c%s "$server")" -gt 10000000
-          test "$(stat -c%s "$android")" -gt 100000
-          test "$(stat -c%s "$pwa")" -gt 1024
-          test "$(head -c 2 "$client")" = "MZ"
-          test "$(head -c 2 "$server")" = "MZ"
-          unzip -tq "$android"
-          unzip -Z1 "$android" | grep -qx "AndroidManifest.xml"
-          unzip -tq "$pwa"
-          unzip -Z1 "$pwa" | grep -Eq '(^|/)index\.html$'
-
-          CLIENT_NAME=$(basename "$client") SERVER_NAME=$(basename "$server") node <<'NODE'
-          const fs = require('node:fs');
-          const smoke = {
-            status: 'pass',
-            checksums: 'pass',
-            client: { name: process.env.CLIENT_NAME, peHeader: 'MZ', minimumSize: 'pass' },
-            server: { name: process.env.SERVER_NAME, peHeader: 'MZ', minimumSize: 'pass' },
-            android: { name: `Nexora-Android-${process.env.RELEASE_VERSION}-UNSIGNED-TEST.apk`, zipIntegrity: 'pass', manifest: 'pass' },
-            pwa: { name: `Nexora-PWA-${process.env.RELEASE_VERSION}.zip`, zipIntegrity: 'pass', indexHtml: 'pass' },
-          };
-          fs.writeFileSync('/tmp/release-smoke.json', `${JSON.stringify(smoke, null, 2)}\n`, 'utf8');
-          NODE
-
-      - name: Validate assets and write evidence
-        shell: bash
-        run: |
-          set -euo pipefail
-          git fetch --force origin "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
-          tag_sha=$(git rev-list -n 1 "$RELEASE_TAG")
-          TAG_SHA="$tag_sha" node <<'NODE'
-          const fs = require('node:fs');
-          const path = require('node:path');
-          const release = JSON.parse(fs.readFileSync('/tmp/release.json', 'utf8'));
-          const smoke = JSON.parse(fs.readFileSync('/tmp/release-smoke.json', 'utf8'));
-          const version = process.env.RELEASE_VERSION;
-          const tag = process.env.RELEASE_TAG;
-          const names = (release.assets || []).map((asset) => asset.name);
-          const unsigned = names.includes(`Nexora-Client-Setup-${version}-UNSIGNED-TEST.exe`);
-          const common = [
-            `Nexora-Android-${version}-UNSIGNED-TEST.apk`,
-            `Nexora-${version}-source.zip`,
-            `Nexora-PWA-${version}.zip`,
-            `Nexora-${version}.spdx.json`,
-            'SHA256SUMS.txt',
-          ];
-          const signed = [
-            `Nexora-Client-Setup-${version}.exe`,
-            `Nexora-Client-Setup-${version}.exe.blockmap`,
-            'latest.yml',
-            `Nexora-Server-Setup-${version}.exe`,
-          ];
-          const testing = [
-            `Nexora-Client-Setup-${version}-UNSIGNED-TEST.exe`,
-            `Nexora-Server-Setup-${version}-UNSIGNED-TEST.exe`,
-          ];
-          const required = [...common, ...(unsigned ? testing : signed)];
-          const missing = required.filter((name) => !names.includes(name));
-          if (release.isDraft) throw new Error(`${tag} is still a draft`);
-          if (missing.length) throw new Error(`Missing release assets: ${missing.join(', ')}`);
-          if (unsigned && names.some((name) => name === 'latest.yml' || name.endsWith('.blockmap'))) {
-            throw new Error('Unsigned release exposes updater metadata');
-          }
-          const evidence = {
-            schemaVersion: 1,
-            version,
-            status: 'published',
-            verifiedAt: new Date().toISOString(),
-            repository: process.env.GITHUB_REPOSITORY,
-            tag,
-            tagSha: process.env.TAG_SHA,
-            releaseName: release.name,
-            releaseUrl: release.url,
-            draft: Boolean(release.isDraft),
-            prerelease: Boolean(release.isPrerelease),
-            distribution: unsigned ? 'unsigned-test' : 'signed-production',
-            updaterMetadataPublished: names.includes('latest.yml') || names.some((name) => name.endsWith('.blockmap')),
-            requiredAssets: required,
-            smoke,
-            assets: (release.assets || []).map((asset) => ({
-              name: asset.name,
-              size: asset.size ?? null,
-              url: asset.url ?? null,
-              contentType: asset.contentType ?? null,
-              digest: asset.digest ?? null,
-            })),
-          };
-          const directory = path.join('release-evidence');
-          fs.mkdirSync(directory, { recursive: true });
-          const serialized = `${JSON.stringify(evidence, null, 2)}\n`;
-          fs.writeFileSync(path.join(directory, `${tag}.json`), serialized, 'utf8');
-          fs.writeFileSync(path.join(directory, 'current.json'), serialized, 'utf8');
-          NODE
-
-      - name: Commit immutable evidence record
-        shell: bash
-        run: |
-          set -euo pipefail
-          immutable="release-evidence/${RELEASE_TAG}.json"
-          current="release-evidence/current.json"
-          git add "$immutable" "$current"
-          if git diff --cached --quiet; then
-            echo "Evidence is already current."
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "docs(release): record ${RELEASE_TAG} publication evidence"
-          git pull --rebase origin main
-          git push origin HEAD:main
+          # Checksums must list exactly the published files other than the manifest itself.
+          diff <(find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%f\n' | sort) <(sed -nE 's/^[a-f0-9]{64}  ([A-Za-z0-9._-]+)$/\1/p' SHA256SUMS.txt | sort)
+          sha256sum --strict --check SHA256SUMS.txt
+          jq -e --arg version "$VERSION" --arg tag "$tag" '.version == $version and .officialTag == $tag and .signed == true and .distribution == "signed-stable" and .updaterMetadataPublished == true and .sourceGate == "passed" and .externalEvidence == "passed"' RELEASE-EVIDENCE.json
+          # Publication authority remains the protected Windows/Android signature gate.
+          # This job is read-only and never rewrites candidate evidence on main.

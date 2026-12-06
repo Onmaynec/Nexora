@@ -100,16 +100,16 @@ test("message delivery updates previews without forcing full bootstrap per event
   assert.doesNotMatch(pane, /result\.failed[\s\S]{0,180}onRefresh/);
 });
 
-test("official 3.6.0 publication is signed, evidence-gated and updater-complete", () => {
+test("official signed publication is signed, evidence-gated and updater-complete", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
   const workflow = fs.readFileSync(path.join(root, ".github", "workflows", "release.yml"), "utf8");
   const clientBuilder = fs.readFileSync(path.join(root, "electron-builder.client.yml"), "utf8");
   const serverBuilder = fs.readFileSync(path.join(root, "electron-builder.server.yml"), "utf8");
   const evidence = JSON.parse(fs.readFileSync(path.join(root, "release-evidence", "current.json"), "utf8"));
 
-  assert.equal(pkg.version, "3.6.0");
+  assert.equal(pkg.version, evidence.version);
   assert.match(pkg.scripts["release:windows:signed"], /signing-check/);
-  assert.match(workflow, /Nexora 3\.6\.0 signed stable release/);
+  assert.match(workflow, /Nexora signed stable release/);
   assert.match(workflow, /environment: nexora-production-release/);
   assert.match(workflow, /Verify release approval and external evidence/);
   assert.match(workflow, /release:signing-check/);

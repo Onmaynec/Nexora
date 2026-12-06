@@ -11,7 +11,7 @@ function read(relativePath) {
   return fs.readFileSync(path.join(root, relativePath), "utf8");
 }
 
-test("релиз 3.6.0 собирает signed Connect assets без native SQLite и MLS runtime", () => {
+test("релиз 3.6.1 собирает signed Connect assets без native SQLite и MLS runtime", () => {
   const packageJson = JSON.parse(read("package.json"));
   const lock = read("package-lock.json");
   const client = read("electron-builder.client.yml");
@@ -84,17 +84,17 @@ test("релиз 3.6.0 собирает signed Connect assets без native SQLi
   assert.equal(evidence.publicationPolicy.requiresSignedArtifacts, true);
   assert.equal(evidence.publicationPolicy.updaterMetadataPublished, false);
 
-  assert.match(releaseWorkflow, /name: Nexora 3\.6\.0 signed stable release/);
-  assert.match(releaseWorkflow, /This workflow publishes only Nexora 3\.6\.0/);
+  assert.match(releaseWorkflow, /name: Nexora signed stable release/);
+  assert.match(releaseWorkflow, /Release requires exact commit SHA/);
   assert.match(releaseWorkflow, /environment: nexora-production-release/);
   assert.match(releaseWorkflow, /statuses:\s*write/);
   assert.match(releaseWorkflow, /Mark release status pending/);
-  assert.match(releaseWorkflow, /context="release\/3\.6\.0"/);
+  assert.match(releaseWorkflow, /context="release\/\$\{\{ steps\.identity\.outputs\.version \}\}"/);
   assert.match(releaseWorkflow, /Mark release status successful/);
   assert.match(releaseWorkflow, /Mark release status failed/);
   assert.match(releaseWorkflow, /Resolve immutable release identity/);
-  assert.match(releaseWorkflow, /Refuse overwrite of published v3\.6\.0/);
-  assert.match(releaseWorkflow, /Immutable v3\.6\.0 GitHub Release already exists/);
+  assert.match(releaseWorkflow, /Refuse overwrite of published tag/);
+  assert.match(releaseWorkflow, /Immutable GitHub Release already exists/);
   assert.match(releaseWorkflow, /cancel-in-progress:\s*false/);
   assert.match(releaseWorkflow, /Verify release approval and external evidence/);
   assert.match(releaseWorkflow, /status !== 'release-approved'/);
@@ -123,10 +123,10 @@ test("релиз 3.6.0 собирает signed Connect assets без native SQLi
   assert.match(releaseWorkflow, /Create immutable annotated tag/);
   assert.match(releaseWorkflow, /Publish signed GitHub Release/);
   assert.match(releaseWorkflow, /Re-download and verify immutable release assets/);
-  assert.match(releaseWorkflow, /push:[\s\S]*branches:\s*\[main\]/);
-  assert.match(releaseWorkflow, /startsWith\(github\.event\.head_commit\.message, 'release: Nexora 3\.6\.0'\)/);
-  assert.match(releaseWorkflow, /github\.event_name == 'workflow_dispatch'/);
-  assert.match(releaseWorkflow, /inputs\.release_ref \|\| github\.sha/);
+  assert.doesNotMatch(releaseWorkflow, /head_commit\.message/);
+  assert.match(releaseWorkflow, /workflow_dispatch/);
+  assert.match(releaseWorkflow, /inputs\.release_ref/);
+  assert.match(releaseWorkflow, /git merge-base --is-ancestor/);
   assert.doesNotMatch(releaseWorkflow, /workflow_run:/);
   assert.doesNotMatch(releaseWorkflow, /github\.event\.workflow_run/);
   assert.match(clientMain, /createUpdateService/);
@@ -141,7 +141,7 @@ test("Android BuildConfig is generated for the runtime version label", () => {
 
 test("security audit follows signed Connect release policy", () => {
   const audit = read("scripts/security-audit.cjs");
-  assert.match(audit, /Official 3\.6\.0 signed release is evidence-gated and updater-safe/);
+  assert.match(audit, /Official signed release is evidence-gated and updater-safe/);
   assert.doesNotMatch(audit, /Official 3\.5\.0 unsigned release is transparent/);
   assert.match(audit, /requiresSignedArtifacts !== true/);
   assert.match(audit, /Get-AuthenticodeSignature/);

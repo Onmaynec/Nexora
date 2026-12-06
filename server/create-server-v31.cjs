@@ -143,6 +143,8 @@ async function createNexoraServer(options = {}) {
       io: instance.io,
       serverId: instance.status().serverId,
       authRequired: pulseRoutes.authRequired,
+      setLegacyConnectPolicy: instance.setLegacyConnectPolicy,
+      contactLimiter: instance.contactLimiter,
       turnSecret: options.turnSecret,
       turnUrls: options.turnUrls,
       turnTtlSeconds: options.turnTtlSeconds,

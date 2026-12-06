@@ -1,5 +1,7 @@
 # Nexora 3.6.0 Connect — Operations Runbook
 
+> Текущий кандидат исходников: **3.6.1 — Core Hardening** ([изменения](releases/3.6.1/RELEASE_NOTES.md)). Материалы Connect 3.6.0 ниже описывают предыдущую базу; подписанный выпуск не подтверждён.
+
 ## 1. Scope and status
 
 This runbook covers the Nexora `3.6.0` implementation candidate:

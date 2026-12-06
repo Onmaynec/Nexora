@@ -1,5 +1,7 @@
 # Nexora 3.4.0 Security Verification Summary
 
+> Текущий кандидат исходников: **3.6.1 — Core Hardening** ([изменения](docs/releases/3.6.1/RELEASE_NOTES.md)). Материалы Connect 3.6.0 ниже описывают предыдущую базу; подписанный выпуск не подтверждён.
+
 **Дата документа:** 24 июля 2026  
 **Текущая версия:** `3.4.0`  
 **Классификация:** Stable Core release candidate  

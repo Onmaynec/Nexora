@@ -5,6 +5,8 @@ const crypto = require("node:crypto");
 const path = require("node:path");
 const { EventEmitter } = require("node:events");
 const { DatabaseSync, backup } = require("node:sqlite");
+const { Worker } = require("node:worker_threads");
+const INTEGRITY_MAX_AGE_MS = 70 * 60_000;
 
 const SCHEMA_VERSION = 6;
 const DEFAULT_STORAGE_QUOTA_BYTES = 5 * 1024 * 1024 * 1024;
@@ -198,9 +200,14 @@ class SqliteStore extends EventEmitter {
     this.state = initialState();
     this.queue = Promise.resolve();
     this.db = null;
+    this.integrityResult = null;
+    this.integrityJob = null;
+    this.databaseGeneration = 0;
   }
 
   open() {
+    this.databaseGeneration++;
+    this.integrityResult = null;
     this.db = new DatabaseSync(this.filePath);
     this.db.exec("PRAGMA journal_mode = WAL");
     this.db.exec("PRAGMA synchronous = FULL");
@@ -327,6 +334,8 @@ class SqliteStore extends EventEmitter {
         ON messages(sender_id, client_id) WHERE client_id IS NOT NULL;
       CREATE INDEX IF NOT EXISTS messages_conversation_created
         ON messages(conversation_id, created_at);
+      CREATE INDEX IF NOT EXISTS messages_history_cursor
+        ON messages(conversation_id, created_at, id);
       CREATE INDEX IF NOT EXISTS messages_text_search
         ON messages(text COLLATE NOCASE);
       CREATE TABLE IF NOT EXISTS reactions (
@@ -789,6 +798,22 @@ class SqliteStore extends EventEmitter {
     return selector(this.state);
   }
 
+  readHistoryPage(conversationId, { viewerId, canReview, before, beforeId, limit }) {
+    const params = [conversationId, canReview ? 1 : 0, viewerId];
+    let cursor = "";
+    if (Number.isFinite(before)) {
+      const timestamp = new Date(before).toISOString();
+      cursor = beforeId == null ? " AND created_at < ?" : " AND (created_at,id) < (?,?)";
+      params.push(timestamp);
+      if (beforeId != null) params.push(beforeId);
+    }
+    const rows = this.db.prepare(`SELECT data FROM messages
+      WHERE conversation_id=? AND (?=1 OR COALESCE(json_extract(data,'$.pendingApproval'),0)=0 OR sender_id=?)
+      ${cursor} ORDER BY created_at DESC,id DESC LIMIT ?`).all(...params, limit + 1);
+    const hasMore = rows.length > limit;
+    return { messages: rows.slice(0, limit).reverse().map((row) => JSON.parse(row.data)), hasMore };
+  }
+
   searchMessageIds(query, { conversationId = null, limit = 120 } = {}) {
     const tokens = String(query || "").normalize("NFKC").match(/[\p{L}\p{N}_-]+/gu)?.slice(0, 12) ?? [];
     if (!tokens.length || !this.db) return [];
@@ -805,6 +830,7 @@ class SqliteStore extends EventEmitter {
   }
 
   mutate(mutator, { beforeCommit = null } = {}) {
+    if (this.restoring) return Promise.reject(Object.assign(new Error("SERVER_RESTORING"), { status: 503 }));
     const operation = this.queue
       .catch(() => {})
       .then(async () => {
@@ -856,13 +882,58 @@ class SqliteStore extends EventEmitter {
   }
 
   integrityCheck(database = this.db) {
+    let result;
     try {
       const rows = database.prepare("PRAGMA integrity_check").all();
       const details = rows.map((row) => Object.values(row)[0]).join("; ");
-      return { ok: details === "ok", details };
+      result = { ok: details === "ok", details };
     } catch (error) {
-      return { ok: false, details: error.message };
+      result = { ok: false, details: error.message };
     }
+    if (database === this.db) this.integrityResult = { ...result, checkedAt: Date.now() };
+    return result;
+  }
+
+  // Readiness and mutation observers only read the cached result. Explicit
+  // checks and startup still validate the whole database.
+  refreshIntegrity() {
+    if (!this.db) return Promise.resolve({ ok: false, details: "Database closed" });
+    if (this.integrityJob) return this.integrityJob;
+    const generation = this.databaseGeneration;
+    const operation = new Promise((resolve) => {
+      const worker = new Worker(path.join(__dirname, "sqlite-integrity-worker.cjs"), {
+        workerData: { filePath: this.filePath },
+      });
+      let settled = false;
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        if (generation === this.databaseGeneration && this.db) this.integrityResult = { ...result, checkedAt: Date.now() };
+        resolve(result);
+      };
+      const timeout = setTimeout(() => {
+        finish({ ok: false, details: "Integrity check timed out" });
+        worker.terminate().catch(() => {});
+      }, 5 * 60_000);
+      timeout.unref?.();
+      worker.once("message", finish);
+      worker.once("error", (error) => finish({ ok: false, details: error.message }));
+      worker.once("exit", (code) => finish({ ok: false, details: "Integrity worker exited: " + code }));
+    });
+    this.integrityJob = operation.catch((error) => {
+      const result = { ok: false, details: error.message };
+      if (generation === this.databaseGeneration) this.integrityResult = { ...result, checkedAt: Date.now() };
+      return result;
+    }).finally(() => { this.integrityJob = null; });
+    return this.integrityJob;
+  }
+
+  integrityStatus(now = Date.now()) {
+    if (!this.db) return "closed";
+    if (!this.integrityResult) return "unknown";
+    if (!this.integrityResult.ok) return "failed";
+    return now - this.integrityResult.checkedAt > INTEGRITY_MAX_AGE_MS ? "stale" : "ok";
   }
 
   async backupDatabase(destination) {
@@ -965,7 +1036,8 @@ class SqliteStore extends EventEmitter {
       firstAccountPending: state.users.length === 0,
       database: "sqlite",
       schemaVersion: SCHEMA_VERSION,
-      integrity: this.db ? (this.integrityCheck().ok ? "ok" : "failed") : "closed",
+      integrity: this.integrityStatus(),
+      integrityCheckedAt: this.integrityResult ? new Date(this.integrityResult.checkedAt).toISOString() : null,
     };
   }
 }
