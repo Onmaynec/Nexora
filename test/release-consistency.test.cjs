@@ -61,6 +61,13 @@ function copyFixture() {
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     fs.copyFileSync(source, destination);
   }
+  // Negative-case fixtures always exercise the candidate contract, even if the
+  // checked-out source has been explicitly approved for signed publication.
+  const evidenceFile = path.join(target, "release-evidence/current.json");
+  const evidence = JSON.parse(fs.readFileSync(evidenceFile, "utf8"));
+  Object.assign(evidence, {status:"implementation-candidate", published:false, signed:false, distribution:"signed-stable-pending-evidence", releaseBlockers:["synthetic test blocker"]});
+  evidence.publicationPolicy.updaterMetadataPublished = false;
+  fs.writeFileSync(evidenceFile, JSON.stringify(evidence));
   return target;
 }
 
@@ -77,8 +84,8 @@ test("release metadata and every current documentation surface use one version",
   const result = checkReleaseConsistency(root);
   assert.equal(result.version, version);
   assert.equal(result.currentDocumentCount, 25);
-  assert.equal(result.releaseStatus, "implementation-candidate");
-  assert.ok(result.releaseBlockerCount > 0);
+  assert.ok(["implementation-candidate", "release-approved"].includes(result.releaseStatus));
+  assert.equal(result.releaseBlockerCount === 0, result.releaseStatus === "release-approved");
 });
 
 test("release consistency gate rejects Android metadata drift", () => {

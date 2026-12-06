@@ -10,7 +10,8 @@ const exists = async (file) => fs.stat(file).then(() => true, (error) => {
 });
 
 async function syncFile(file) {
-  const handle = await fs.open(file, "r");
+  // FlushFileBuffers on Windows requires a writable handle.
+  const handle = await fs.open(file, process.platform === "win32" ? "r+" : "r");
   try { await handle.sync(); } finally { await handle.close(); }
 }
 

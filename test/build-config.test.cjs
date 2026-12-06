@@ -78,11 +78,12 @@ test("релиз 3.6.1 собирает signed Connect assets без native SQLi
   assert.match(androidBuild, /enableV2Signing\s*=\s*true/);
   assert.match(androidBuild, /enableV3Signing\s*=\s*true/);
 
-  assert.equal(evidence.status, "implementation-candidate");
-  assert.equal(evidence.signed, false);
-  assert.ok(evidence.releaseBlockers.length > 0);
+  assert.ok(["implementation-candidate", "release-approved"].includes(evidence.status));
+  const approved = evidence.status === "release-approved";
+  assert.equal(evidence.signed, approved);
+  assert.equal(evidence.releaseBlockers.length === 0, approved);
   assert.equal(evidence.publicationPolicy.requiresSignedArtifacts, true);
-  assert.equal(evidence.publicationPolicy.updaterMetadataPublished, false);
+  assert.equal(evidence.publicationPolicy.updaterMetadataPublished, approved);
 
   assert.match(releaseWorkflow, /name: Nexora signed stable release/);
   assert.match(releaseWorkflow, /Release requires exact commit SHA/);

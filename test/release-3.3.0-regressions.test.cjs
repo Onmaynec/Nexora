@@ -91,10 +91,11 @@ test("official signed release is signed, non-prerelease and updater-complete", (
   assert.doesNotMatch(workflow, /UNSIGNED/i);
   assert.match(notes, /signed/i);
   assert.match(notes, /SHA256SUMS\.txt/);
-  assert.equal(evidence.status, "implementation-candidate");
+  assert.ok(["implementation-candidate", "release-approved"].includes(evidence.status));
+  const approved = evidence.status === "release-approved";
   assert.equal(evidence.publicationPolicy.requiresSignedArtifacts, true);
-  assert.equal(evidence.publicationPolicy.updaterMetadataPublished, false);
-  assert.ok(evidence.releaseBlockers.length > 0);
+  assert.equal(evidence.publicationPolicy.updaterMetadataPublished, approved);
+  assert.equal(evidence.releaseBlockers.length === 0, approved);
 
   assert.ok(composedSite.includes("function signatureState"));
   assert.ok(composedSite.includes("unsigned[-_ ]?test|test-build|test\\.exe"));

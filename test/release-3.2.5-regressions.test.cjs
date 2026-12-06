@@ -128,10 +128,11 @@ test("official signed publication is signed, evidence-gated and updater-complete
   assert.doesNotMatch(workflow, /UNSIGNED/i);
   assert.match(clientBuilder, /releaseType:\s*draft/);
   assert.match(serverBuilder, /releaseType:\s*draft/);
-  assert.equal(evidence.status, "implementation-candidate");
+  assert.ok(["implementation-candidate", "release-approved"].includes(evidence.status));
+  const approved = evidence.status === "release-approved";
   assert.equal(evidence.publicationPolicy.requiresSignedArtifacts, true);
-  assert.equal(evidence.publicationPolicy.updaterMetadataPublished, false);
-  assert.ok(evidence.releaseBlockers.length > 0);
+  assert.equal(evidence.publicationPolicy.updaterMetadataPublished, approved);
+  assert.equal(evidence.releaseBlockers.length === 0, approved);
 });
 
 test("Server control plane styles disabled controls and scrollbars inside the product theme", () => {
