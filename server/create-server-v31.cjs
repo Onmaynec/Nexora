@@ -15,7 +15,7 @@ const { upgradeStoreToSchema9 } = require("./mobile-continuity-schema9.cjs");
 const { mountMobileContinuity } = require("./mobile-continuity.cjs");
 const { createMobilePushService } = require("./mobile-push-service.cjs");
 const { createPushGatewayTransport } = require("./push-gateway.cjs");
-const { upgradeStoreToSchema10 } = require("./connect-schema10.cjs");
+const { upgradeStoreToSchema10, CONNECT_SCHEMA_VERSION } = require("./connect-schema10.cjs");
 const { mountConnect } = require("./connect.cjs");
 const { mountCommunities, installTables } = require("./communities.cjs");
 const { upgradeCommunitySchema } = require("./community-schema.cjs");
@@ -40,7 +40,7 @@ function parsePublicKeys(options = {}) {
 }
 
 async function createNexoraServer(options = {}) {
-  const instance = await createBaseNexoraServer(options);
+  const instance = await createBaseNexoraServer(options, CONNECT_SCHEMA_VERSION);
   const log = (message, level = "info") => {
     const entry = { level, message, createdAt: new Date().toISOString() };
     instance.events.emit("log", entry);

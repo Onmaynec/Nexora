@@ -29,6 +29,7 @@
 | 3.5.0 | Mobile Continuity | Единый надёжный пользовательский контур Windows, Browser/PWA и Android с сохранением drafts/outbox, background sync, безопасными notifications и resumable media. | Nexora 3.4.0 |
 | 3.6.0 | Connect | Сделать Nexora полноценным контуром персональных связей: contacts, requests, block/privacy, direct calling и надёжные deep links. | Nexora 3.5.0 |
 | 3.7.0 | Communities | Поддержать крупные сообщества на одном Nexora Server: структура каналов, onboarding, granular permissions, moderation queue и anti-abuse controls. | Nexora 3.6.0 |
+| 3.7.1 | Communities Hardening | Защита startup/restore от несовместимых схем и оптимизация realtime-подписок. Кандидат исходников; не публикация. | Nexora 3.7.0 |
 | 3.8.0 | Workspaces | Добавить поверх communities рабочие пространства с задачами, досками, milestones, shared files, reminders и безопасными declarative automations. | Nexora 3.7.0 |
 | 3.9.0 | Ecosystem | Открыть Nexora для безопасных приложений и интеграций через scoped manifests, signed webhooks, OAuth-style grants и declarative extension runtime без arbitrary code в trusted process. | Nexora 3.8.0 |
 | 3.10.0 | Cloud Services | Добавить опциональные Cloud Services — account linking, push relay, encrypted backups, remote connectivity и fleet status — без обязательной облачной зависимости и без передачи message plaintext. | Nexora 3.9.0 |

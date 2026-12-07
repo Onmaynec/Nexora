@@ -1,7 +1,7 @@
 {
   "schemaVersion": 5,
-  "version": "3.7.0",
-  "tag": "v3.7.0",
+  "version": "3.7.1",
+  "tag": "v3.7.1",
   "status": "implementation-candidate",
   "published": false,
   "signed": false,
@@ -43,16 +43,16 @@
     "communitiesDefaultEnabled": false
   },
   "plannedAssets": [
-    "Nexora-Client-Setup-3.7.0.exe",
-    "Nexora-Client-Setup-3.7.0.exe.blockmap",
+    "Nexora-Client-Setup-3.7.1.exe",
+    "Nexora-Client-Setup-3.7.1.exe.blockmap",
     "latest.yml",
-    "Nexora-Server-Setup-3.7.0.exe",
-    "Nexora-Server-Setup-3.7.0.exe.blockmap",
+    "Nexora-Server-Setup-3.7.1.exe",
+    "Nexora-Server-Setup-3.7.1.exe.blockmap",
     "server.yml",
-    "Nexora-Android-3.7.0.apk",
-    "Nexora-PWA-3.7.0.zip",
-    "Nexora-3.7.0-source.zip",
-    "Nexora-3.7.0.spdx.json",
+    "Nexora-Android-3.7.1.apk",
+    "Nexora-PWA-3.7.1.zip",
+    "Nexora-3.7.1-source.zip",
+    "Nexora-3.7.1.spdx.json",
     "WINDOWS-SIGNATURE-EVIDENCE.json",
     "ANDROID-SIGNATURE-EVIDENCE.txt",
     "RELEASE-EVIDENCE.json",
@@ -67,5 +67,5 @@
       "critical": null
     }
   },
-  "sourceBaseline": "3.6.2"
+  "sourceBaseline": "3.7.0"
 }

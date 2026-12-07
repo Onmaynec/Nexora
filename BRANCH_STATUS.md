@@ -5,7 +5,7 @@
 | Параметр | Текущее значение |
 |---|---|
 | Единственный source of truth | `main` |
-| Package version | `3.7.0` (исходники, не опубликованный релиз) |
+| Package version | `3.7.1` (исходники, не опубликованный релиз) |
 | Последняя ранее опубликованная версия | `v3.5.0` Mobile Continuity |
 | Схема Local Server | `10` (Connect, additive migration) |
 | Connect | исходники объединены PR #110 |
@@ -23,9 +23,9 @@
 
 ## Что не подтверждено
 
-- Подписанный релиз `v3.7.0`, Windows/Android/PWA installed acceptance и post-download verification.
+- Подписанный релиз `v3.7.1`, Windows/Android/PWA installed acceptance и post-download verification.
 - Независимый security review и рабочая production TURN-конфигурация.
-- Полный scope Communities, многопользовательские нагрузки, accessibility и стабильный `v3.7.0`.
+- Полный scope Communities, многопользовательские нагрузки, accessibility и стабильный `v3.7.1`.
 - Все будущие релизные планы из Roadmap.
 
 Исходники и наличие API не являются основанием для выставления release checkboxes. Правила архивации прежних веток приведены в [BRANCHES.md](BRANCHES.md).

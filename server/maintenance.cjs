@@ -416,6 +416,10 @@ class MaintenanceService {
     let committed = false;
     let createdJournal = false;
     try {
+      // Reject incompatible snapshots before staging or replacing live data.
+      if (this.store.supportedSchemaVersion != null) {
+        require("./schema-version.cjs").validateSchemaFile(backup.databasePath, this.store.supportedSchemaVersion);
+      }
       if (backup.manifest.secretKeyFingerprint) {
         const key = path.join(this.dataDir, "secrets", "local-secrets.key");
         if (!(await exists(key)) || await sha256File(key) !== backup.manifest.secretKeyFingerprint) {

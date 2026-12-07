@@ -21,13 +21,7 @@ function timestampSlug(value = new Date()) {
   return value.toISOString().replace(/[:.]/g, "-");
 }
 
-function readSchemaVersion(db) {
-  try {
-    return Number(db.prepare("SELECT value FROM meta WHERE key='schema_version'").get()?.value || 0);
-  } catch {
-    return 0;
-  }
-}
+const { readSchemaVersion } = require("./schema-version.cjs");
 
 function integrityCheck(db) {
   try {
@@ -258,14 +252,17 @@ async function applySchema8Migration({ store, databaseFile = store?.filePath, lo
 }
 
 async function upgradeStoreToSchema8(store, options = {}) {
-  const migration = await applySchema8Migration({ store, databaseFile: options.databaseFile || store.filePath, log: options.log });
+  const current = readSchemaVersion(store.db);
+  const migration = current > TRUST_SCHEMA_VERSION && current <= (store.supportedSchemaVersion || 0)
+    ? { from: current, to: current, backupPath: null, skipped: true }
+    : await applySchema8Migration({ store, databaseFile: options.databaseFile || store.filePath, log: options.log });
   if (store.__nexoraSchema8Patched) return migration;
   store.__nexoraRestoreSchemaVersion = Math.max(store.__nexoraRestoreSchemaVersion || 0, TRUST_SCHEMA_VERSION);
 
   const originalPersistState = store.persistState.bind(store);
   store.persistState = function persistStateSchema8(nextState, transactionWork) {
     const result = originalPersistState(nextState, transactionWork);
-    enforceSchemaVersion(this);
+    if (readSchemaVersion(this.db) < TRUST_SCHEMA_VERSION) enforceSchemaVersion(this);
     return result;
   };
 
@@ -289,7 +286,6 @@ async function upgradeStoreToSchema8(store, options = {}) {
   }
 
   store.__nexoraSchema8Patched = true;
-  enforceSchemaVersion(store);
   return migration;
 }
 

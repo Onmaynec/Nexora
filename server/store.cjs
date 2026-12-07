@@ -6,6 +6,7 @@ const path = require("node:path");
 const { EventEmitter } = require("node:events");
 const { DatabaseSync, backup } = require("node:sqlite");
 const { Worker } = require("node:worker_threads");
+const { readSchemaVersion, validateSchema, validateSchemaFile, assertSupported, parseVersion } = require("./schema-version.cjs");
 const { MessageRepository, transaction, writeMeta } = require("./message-repository.cjs");
 const { createStateDraft,HEAVY_COLLECTIONS }=require("./state-draft.cjs");
 const INTEGRITY_MAX_AGE_MS = 70 * 60_000;
@@ -89,7 +90,7 @@ function initialState() {
   };
 }
 
-function normalizeState(value) {
+function normalizeState(value, schemaVersion = SCHEMA_VERSION) {
   const defaults = initialState();
   if (!value || typeof value !== "object" || Array.isArray(value)) return defaults;
   const normalized = {
@@ -101,7 +102,7 @@ function normalizeState(value) {
   for (const key of Object.keys(defaults)) {
     if (Array.isArray(defaults[key]) && !Array.isArray(normalized[key])) normalized[key] = [];
   }
-  normalized.meta.schemaVersion = SCHEMA_VERSION;
+  normalized.meta.schemaVersion = schemaVersion;
   normalized.settings.storageQuotaBytes = Math.max(
     256 * 1024 * 1024,
     Number(normalized.settings.storageQuotaBytes) || DEFAULT_STORAGE_QUOTA_BYTES,
@@ -198,6 +199,7 @@ class SqliteStore extends EventEmitter {
   constructor(filePath, options = {}) {
     super();
     this.filePath = filePath;
+    this.maxSchemaVersion = options.maxSchemaVersion ?? SCHEMA_VERSION;
     this.legacyJsonPath = options.legacyJsonPath ?? path.join(path.dirname(filePath), "nexora.json");
     this.state = initialState();
     this.queue = Promise.resolve();
@@ -209,16 +211,26 @@ class SqliteStore extends EventEmitter {
     this.messageCountCache = null;
   }
 
+  get supportedSchemaVersion() { return Math.max(this.maxSchemaVersion, this.__nexoraRestoreSchemaVersion || 0); }
+
   open() {
+    validateSchemaFile(this.filePath, this.supportedSchemaVersion);
     this.databaseGeneration++;
     this.integrityResult = null;
     this.db = new DatabaseSync(this.filePath);
-    this.db.exec("PRAGMA journal_mode = WAL");
-    this.db.exec("PRAGMA synchronous = FULL");
-    this.db.exec("PRAGMA foreign_keys = ON");
-    this.db.exec("PRAGMA busy_timeout = 5000");
-    this.db.exec("PRAGMA wal_autocheckpoint = 250");
-    this.createSchema();
+    try {
+      validateSchema(this.db, this.supportedSchemaVersion);
+      this.db.exec("PRAGMA journal_mode = WAL");
+      this.db.exec("PRAGMA synchronous = FULL");
+      this.db.exec("PRAGMA foreign_keys = ON");
+      this.db.exec("PRAGMA busy_timeout = 5000");
+      this.db.exec("PRAGMA wal_autocheckpoint = 250");
+      this.createSchema();
+    } catch (error) {
+      this.db.close();
+      this.db = null;
+      throw error;
+    }
   }
 
   async backupBeforeMigration() {
@@ -226,10 +238,8 @@ class SqliteStore extends EventEmitter {
     try {
       const file = await fs.stat(this.filePath).catch((error) => error?.code === "ENOENT" ? null : Promise.reject(error));
       if (!file?.size) return null;
-      source = new DatabaseSync(this.filePath);
-      let row = null;
-      try { row = source.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get(); } catch { row = null; }
-      const current = Number(row?.value || 0);
+      source = new DatabaseSync(this.filePath, { readOnly: true });
+      const current = validateSchema(source, this.supportedSchemaVersion);
       if (current >= SCHEMA_VERSION) return null;
       const destination = `${this.filePath}.pre-schema-${SCHEMA_VERSION}-${timestampSlug()}.bak`;
       await backup(source, destination);
@@ -237,6 +247,7 @@ class SqliteStore extends EventEmitter {
       return destination;
     } catch (error) {
       if (error?.code === "ENOENT") return null;
+      if (["DATABASE_SCHEMA_NEWER", "DATABASE_SCHEMA_INVALID"].includes(error?.code)) throw error;
       throw Object.assign(new Error(`Не удалось создать резервную копию перед миграцией: ${error.message}`), { code: "MIGRATION_BACKUP_FAILED" });
     } finally {
       source?.close();
@@ -522,10 +533,16 @@ class SqliteStore extends EventEmitter {
       throw Object.assign(new Error(`SQLite integrity_check: ${check.details}`), { code: "DATABASE_CORRUPT", corruptPath });
     }
 
-    if (this.isEmpty()) await this.migrateLegacyJson();
-    this.state = this.loadState();
-    await this.cleanup();
-    return this;
+    try {
+      if (readSchemaVersion(this.db) === 0 && this.isEmpty()) await this.migrateLegacyJson();
+      this.state = this.loadState();
+      await this.cleanup();
+      return this;
+    } catch (error) {
+      this.db.close();
+      this.db = null;
+      throw error;
+    }
   }
 
   isEmpty() {
@@ -536,7 +553,7 @@ class SqliteStore extends EventEmitter {
   async migrateLegacyJson() {
     let source;
     try {
-      source = normalizeState(JSON.parse(await fs.readFile(this.legacyJsonPath, "utf8")));
+      source = JSON.parse(await fs.readFile(this.legacyJsonPath, "utf8"));
     } catch (error) {
       if (error.code !== "ENOENT") {
         const broken = `${this.legacyJsonPath}.broken-${timestampSlug()}`;
@@ -546,6 +563,10 @@ class SqliteStore extends EventEmitter {
       source = initialState();
     }
 
+    if (source?.meta && Object.hasOwn(source.meta, "schemaVersion")) {
+      assertSupported(parseVersion(source.meta.schemaVersion), SCHEMA_VERSION);
+    }
+    source = normalizeState(source);
     if (source.users.length || source.rooms.length || source.messages.length || source.files.length) {
       source.meta.migratedFromJsonAt = new Date().toISOString();
       this.persistState(source);
@@ -604,12 +625,13 @@ class SqliteStore extends EventEmitter {
       loginAttempts: this.loadRows("login_attempts"),
       rateLimits: this.loadRows("rate_limits"),
       ...v3,
-    });
+    }, Math.max(SCHEMA_VERSION, readSchemaVersion(this.db)));
   }
 
   persistState(nextState = this.state, transactionWork = null) {
-    const state = normalizeState(nextState);
-    const previous = normalizeState(this.state);
+    const version = Math.max(SCHEMA_VERSION, assertSupported(readSchemaVersion(this.db), this.supportedSchemaVersion));
+    const state = normalizeState(nextState, version);
+    const previous = normalizeState(this.state, version);
     const definitions = {
       users: {
         table: "users", key: (item) => item.id,
@@ -795,7 +817,7 @@ class SqliteStore extends EventEmitter {
       }
 
       const meta = this.db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value");
-      meta.run("schema_version", String(SCHEMA_VERSION));
+      meta.run("schema_version", String(version));
       meta.run("state_meta", json(state.meta));
       meta.run("settings", json(state.settings));
     };
@@ -1044,6 +1066,7 @@ class SqliteStore extends EventEmitter {
   }
 
   async replaceDatabase(sourcePath) {
+    validateSchemaFile(sourcePath, this.supportedSchemaVersion);
     const check = SqliteStore.checkDatabaseFile(sourcePath);
     if (!check.ok) throw new Error(`Копия не прошла проверку целостности: ${check.details}`);
     const operation = this.queue.catch(() => {}).then(async () => {
@@ -1119,7 +1142,7 @@ class SqliteStore extends EventEmitter {
       fileRetentionDays: Number(state.settings.fileRetentionDays) || 0,
       firstAccountPending: state.users.length === 0,
       database: "sqlite",
-      schemaVersion: SCHEMA_VERSION,
+      schemaVersion: this.state.meta.schemaVersion,
       integrity: this.integrityStatus(),
       integrityCheckedAt: this.integrityResult ? new Date(this.integrityResult.checkedAt).toISOString() : null,
     };

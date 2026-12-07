@@ -171,7 +171,7 @@ function sessionSocketRoom(sessionId) {
   return `session:${sessionId}`;
 }
 
-async function createNexoraServer(options = {}) {
+async function createNexoraServer(options = {}, maxSchemaVersion = 6) {
   const host = options.host ?? "0.0.0.0";
   const port = Number(options.port ?? 3443);
   const redirectPort = Number(options.redirectPort ?? 3080);
@@ -193,7 +193,7 @@ async function createNexoraServer(options = {}) {
   ]);
 
   const events = new EventEmitter();
-  const store = new SqliteStore(databaseFile, { legacyJsonPath: legacyJsonFile });
+  const store = new SqliteStore(databaseFile, { legacyJsonPath: legacyJsonFile, maxSchemaVersion });
   store.on("log", (entry) => events.emit("log", entry));
   store.on("changed", () => events.emit("stats", store.stats()));
   await store.init();
