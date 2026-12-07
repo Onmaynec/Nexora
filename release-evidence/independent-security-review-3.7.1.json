@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "version": "3.7.1",
+  "kind": "independent-security-review",
+  "status": "pending",
+  "completedAt": null,
+  "requirements": [
+    "Review contacts/privacy authorization, presence filtering, WebRTC signaling, TURN credentials, deep links and Electron/Android external navigation.",
+    "Review SQL repositories, compatibility projection, transactional message/event persistence, scalable search authorization, and push revalidation.",
+    "No unresolved high or critical findings.",
+    "Review Communities migration, access boundaries, archive/retention, scoped realtime and anti-abuse.",
+    "Review fail-closed startup/restore schema validation and scoped subscription indexing."
+  ],
+  "results": [],
+  "limitations": [
+    "No production or signed-stable claim is permitted until this record is completed with verifiable evidence."
+  ]
+}

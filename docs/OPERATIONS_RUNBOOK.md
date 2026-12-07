@@ -1,6 +1,6 @@
 # Nexora 3.6.0 Connect — Operations Runbook
 
-> Текущий кандидат исходников: **3.7.0 — Communities** ([изменения](releases/3.7.0/RELEASE_NOTES.md)). Communities выключен по умолчанию; 3.6.x — предыдущие базы; подписанный выпуск не подтверждён.
+> Текущий кандидат исходников: **3.7.1 — Communities Hardening** ([изменения](releases/3.7.1/RELEASE_NOTES.md)). Communities выключен по умолчанию; 3.7.0 и 3.6.x — предыдущие базы; подписанный выпуск не подтверждён.
 
 ## 1. Scope and status
 

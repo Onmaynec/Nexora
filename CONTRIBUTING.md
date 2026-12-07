@@ -1,6 +1,6 @@
 # Участие в разработке Nexora
 
-> Текущий кандидат исходников: **3.7.0 — Communities** ([изменения](docs/releases/3.7.0/RELEASE_NOTES.md)). Communities выключен по умолчанию; 3.6.x — предыдущие базы; подписанный выпуск не подтверждён.
+> Текущий кандидат исходников: **3.7.1 — Communities Hardening** ([изменения](docs/releases/3.7.1/RELEASE_NOTES.md)). Communities выключен по умолчанию; 3.7.0 и 3.6.x — предыдущие базы; подписанный выпуск не подтверждён.
 
 Документ определяет workflow, quality gates и security expectations для Issues, Pull Requests и документации.
 

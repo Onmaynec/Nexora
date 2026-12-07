@@ -10,7 +10,8 @@
 | `3.4.0` | Stable Core | [#75](https://github.com/Onmaynec/Nexora/issues/75) | Blocked | 3.3.4 published |
 | `3.5.0` | Mobile Continuity | [#76](https://github.com/Onmaynec/Nexora/issues/76) | Planned | 3.4.0 |
 | `3.6.0` | Connect | [#77](https://github.com/Onmaynec/Nexora/issues/77) | Planned | 3.5.0 |
-| `3.7.0` | Communities | [#78](https://github.com/Onmaynec/Nexora/issues/78) | Planned | 3.6.0 |
+| `3.7.0` | Communities | [#78](https://github.com/Onmaynec/Nexora/issues/78) | Source candidate, opt-in | 3.6.0 |
+| `3.7.1` | Communities Hardening | [#159](https://github.com/Onmaynec/Nexora/issues/159), [#160](https://github.com/Onmaynec/Nexora/issues/160) | Source candidate | 3.7.0 |
 | `3.8.0` | Workspaces | [#79](https://github.com/Onmaynec/Nexora/issues/79) | Planned | 3.7.0 |
 | `3.9.0` | Ecosystem | [#80](https://github.com/Onmaynec/Nexora/issues/80) | Planned | 3.8.0 |
 | `3.10.0` | Cloud Services | [#81](https://github.com/Onmaynec/Nexora/issues/81) | Planned | 3.9.0 |
@@ -26,7 +27,7 @@
 | Field | Allowed values |
 |---|---|
 | Status | Backlog · Ready · In progress · In review · Blocked · Done |
-| Release | 3.3.4 · 3.4.0 · 3.5.0 · 3.6.0 · 3.7.0 · 3.8.0 · 3.9.0 · 3.10.0 · 3.11.0 · 4.0.0 |
+| Release | 3.3.4 · 3.4.0 · 3.5.0 · 3.6.0 · 3.7.0 · 3.7.1 · 3.8.0 · 3.9.0 · 3.10.0 · 3.11.0 · 4.0.0 |
 | Priority | P0 · P1 · P2 |
 | Area | Client · Server · Android · PWA · Cloud · Security · Docs · Release |
 | Type | Epic · Feature · Bug · Security · Migration · Documentation |

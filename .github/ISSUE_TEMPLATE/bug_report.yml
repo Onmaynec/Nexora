@@ -14,7 +14,7 @@ body:
       value: |
         Use this form for reproducible product defects. Do not publish vulnerabilities, secrets, private keys, message content or user data here. Follow SECURITY.md and use a private Security Advisory for security issues.
 
-        Current published distribution: Nexora 3.5.0 Mobile Continuity (unsigned manual distribution). Active implementation: Nexora 3.7.0 Communities. Specify the exact release asset or candidate commit; do not treat an unsigned release as signed.
+        Current published distribution: Nexora 3.5.0 Mobile Continuity (unsigned manual distribution). Active implementation: Nexora 3.7.1 Communities Hardening. Specify the exact release asset or candidate commit; do not treat an unsigned release as signed.
 
   - type: input
     id: versions
@@ -29,8 +29,8 @@ body:
     id: branch
     attributes:
       label: Branch, tag or release asset
-      description: Use main/v3.5.0 for published-release reports, main and its exact candidate commit for Nexora 3.7.0, or a specific historical tag.
-      placeholder: "main / v3.5.0 / release/3.7.0-communities / commit ..."
+      description: Use main/v3.5.0 for published-release reports, main and its exact candidate commit for Nexora 3.7.1, or a specific historical tag.
+      placeholder: "main / v3.5.0 / release/3.7.1-communities-hardening / commit ..."
     validations:
       required: true
 
@@ -40,7 +40,7 @@ body:
       label: Release channel
       options:
         - Published 3.5.0 unsigned manual release
-        - 3.7.0 Communities implementation candidate
+        - 3.7.1 Communities Hardening implementation candidate
         - Published signed stable release (historical)
         - Installed packaged Windows Client/Server
         - Local source build
@@ -181,4 +181,4 @@ body:
         - label: This is not a private vulnerability report.
           required: true
 # Published baseline: Nexora 3.5.0 Mobile Continuity (unsigned manual distribution).
-# Current implementation candidate: Nexora 3.7.0 Communities.
+# Current implementation candidate: Nexora 3.7.1 Communities Hardening.

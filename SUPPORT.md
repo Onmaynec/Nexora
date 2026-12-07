@@ -1,6 +1,6 @@
 # Политика поддержки Nexora 3.4.0
 
-> Текущий кандидат исходников: **3.7.0 — Communities** ([изменения](docs/releases/3.7.0/RELEASE_NOTES.md)). Communities выключен по умолчанию; 3.6.x — предыдущие базы; подписанный выпуск не подтверждён.
+> Текущий кандидат исходников: **3.7.1 — Communities Hardening** ([изменения](docs/releases/3.7.1/RELEASE_NOTES.md)). Communities выключен по умолчанию; 3.7.0 и 3.6.x — предыдущие базы; подписанный выпуск не подтверждён.
 
 > **Stable Core release candidate:** ordinary messaging is writable; legacy Trust/MLS history is read-only. Official stable publication remains blocked by verified `v3.3.4`, Authenticode/Windows acceptance and independent review.
 
